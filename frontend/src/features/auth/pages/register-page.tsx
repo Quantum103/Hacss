@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { Eye, EyeOff, LoaderCircle } from 'lucide-react';
 import { Link, useNavigate } from 'react-router';
-import { useAuth } from '@/app/providers/auth-provider';
+import { useOptionalAuth } from '@/app/providers/auth-provider';
 import { getRoleHomePath } from '@/app/route-access';
 import { authErrorMessage, SessionEstablishmentError } from '@/features/auth/auth-session';
 import {
@@ -28,7 +28,8 @@ const initialValues: RegistrationValues = {
 const inputClass = 'mt-1.5';
 
 export function RegisterPage() {
-  const { register, isLoading } = useAuth();
+  const auth = useOptionalAuth();
+  const isLoading = auth?.isLoading ?? false;
   const navigate = useNavigate();
   const [values, setValues] = useState(initialValues);
   const [errors, setErrors] = useState<FieldErrors<RegistrationField>>({});
@@ -54,7 +55,11 @@ export function RegisterPage() {
 
     setIsSubmitting(true);
     try {
-      const user = await register(toRegisterPayload(values));
+      if (!auth) {
+        setFormError('Сервис авторизации недоступен. Обновите страницу и попробуйте ещё раз.');
+        return;
+      }
+      const user = await auth.register(toRegisterPayload(values));
       navigate(getRoleHomePath(user.role), { replace: true });
     } catch (error) {
       if (error instanceof SessionEstablishmentError) {
@@ -79,7 +84,7 @@ export function RegisterPage() {
       <Card className="w-full max-w-xl border-border/70 shadow-soft">
         <CardHeader className="space-y-3 pb-5">
           <Badge variant="secondary" className="w-fit">Новый участник</Badge>
-          <CardTitle className="text-2xl sm:text-3xl">Создать аккаунт</CardTitle>
+          <CardTitle className="text-2xl sm:text-3xl">Регистрация</CardTitle>
           <CardDescription className="text-sm leading-6">
             Зарегистрируйтесь, чтобы записываться на мероприятия колледжа и следить за своей активностью.
           </CardDescription>

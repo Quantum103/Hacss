@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { Eye, EyeOff, LoaderCircle } from 'lucide-react';
 import { Link, useNavigate } from 'react-router';
-import { useAuth } from '@/app/providers/auth-provider';
+import { useOptionalAuth } from '@/app/providers/auth-provider';
 import { getRoleHomePath } from '@/app/route-access';
 import { authErrorMessage, SessionEstablishmentError } from '@/features/auth/auth-session';
 import {
@@ -19,7 +19,8 @@ import { Input } from '@/shared/ui/input';
 const initialValues: LoginValues = { email: '', password: '' };
 
 export function LoginPage() {
-  const { login, isLoading } = useAuth();
+  const auth = useOptionalAuth();
+  const isLoading = auth?.isLoading ?? false;
   const navigate = useNavigate();
   const [values, setValues] = useState(initialValues);
   const [errors, setErrors] = useState<FieldErrors<LoginField>>({});
@@ -44,7 +45,11 @@ export function LoginPage() {
 
     setIsSubmitting(true);
     try {
-      const user = await login(values.email.trim().toLowerCase(), values.password);
+      if (!auth) {
+        setFormError('Сервис авторизации недоступен. Обновите страницу и попробуйте ещё раз.');
+        return;
+      }
+      const user = await auth.login(values.email.trim().toLowerCase(), values.password);
       navigate(getRoleHomePath(user.role), { replace: true });
     } catch (error) {
       if (error instanceof SessionEstablishmentError) {
@@ -66,7 +71,7 @@ export function LoginPage() {
       <Card className="w-full max-w-md border-border/70 shadow-soft">
         <CardHeader className="space-y-3 pb-5">
           <Badge variant="secondary" className="w-fit">Аккаунт CAMPUS</Badge>
-          <CardTitle className="text-2xl sm:text-3xl">С возвращением</CardTitle>
+          <CardTitle className="text-2xl sm:text-3xl">Вход</CardTitle>
           <CardDescription className="text-sm leading-6">
             Войдите, чтобы открыть личный кабинет и продолжить пользоваться CAMPUS.
           </CardDescription>
@@ -137,6 +142,12 @@ export function LoginPage() {
             Ещё нет аккаунта?{' '}
             <Link className="font-semibold text-primary underline-offset-4 hover:underline" to="/register">
               Зарегистрироваться
+            </Link>
+          </p>
+          <p className="mt-3 text-center text-sm text-muted-foreground">
+            Вернуться на{' '}
+            <Link className="font-semibold text-primary underline-offset-4 hover:underline" to="/">
+              главную страницу
             </Link>
           </p>
         </CardContent>
