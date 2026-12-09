@@ -19,6 +19,8 @@ type Repository interface {
 	GetCSRFHash(ctx context.Context, sessionID string) ([]byte, error)
 	RevokeSession(ctx context.Context, sessionID string) error
 	CreatePrivilegedUser(ctx context.Context, fullName, email, passwordHash string, role Role) error
+	InspectOrganizerInvite(ctx context.Context, tokenHash []byte) (OrganizerInvitePreview, error)
+	CreateOrganizerWithInviteSession(ctx context.Context, tokenHash []byte, fullName, email, passwordHash string, session SessionToCreate) (User, error)
 }
 
 type PostgresRepository struct{ pool *pgxpool.Pool }
@@ -146,4 +148,77 @@ func translatePostgresError(err error) error {
 		return ErrEmailAlreadyExists
 	}
 	return err
+}
+
+func (r *PostgresRepository) InspectOrganizerInvite(ctx context.Context, tokenHash []byte) (OrganizerInvitePreview, error) {
+	var preview OrganizerInvitePreview
+	err := r.pool.QueryRow(ctx,
+		"SELECT i.organization_id::text,o.name,i.expires_at "+
+			"FROM organizer_invites i JOIN organizations o ON o.id=i.organization_id "+
+			"WHERE i.token_hash=$1 AND i.used_at IS NULL AND i.revoked_at IS NULL AND i.expires_at>clock_timestamp()",
+		tokenHash,
+	).Scan(&preview.OrganizationID, &preview.OrganizationName, &preview.ExpiresAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return OrganizerInvitePreview{}, ErrOrganizerInviteInvalid
+	}
+	if err != nil {
+		return OrganizerInvitePreview{}, fmt.Errorf("inspect organizer invitation: %w", err)
+	}
+	return preview, nil
+}
+
+func (r *PostgresRepository) CreateOrganizerWithInviteSession(ctx context.Context, tokenHash []byte, fullName, email, passwordHash string, session SessionToCreate) (User, error) {
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return User{}, fmt.Errorf("begin organizer invitation acceptance: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var inviteID, organizationID string
+	err = tx.QueryRow(ctx,
+		"SELECT i.id::text,i.organization_id::text "+
+			"FROM organizer_invites i "+
+			"WHERE i.token_hash=$1 AND i.used_at IS NULL AND i.revoked_at IS NULL AND i.expires_at>clock_timestamp() "+
+			"FOR UPDATE",
+		tokenHash,
+	).Scan(&inviteID, &organizationID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return User{}, ErrOrganizerInviteInvalid
+	}
+	if err != nil {
+		return User{}, fmt.Errorf("lock organizer invitation: %w", err)
+	}
+
+	var user User
+	err = tx.QueryRow(ctx,
+		"INSERT INTO users (full_name,student_group,student_group_id,organization_id,email,password_hash,role) "+
+			"VALUES ($1,NULL,NULL,$2,$3,$4,'organizer') "+
+			"RETURNING id::text,email,full_name,student_group,student_group_id::text,organization_id::text,role,created_at",
+		fullName, organizationID, email, passwordHash,
+	).Scan(&user.ID, &user.Email, &user.FullName, &user.Group, &user.GroupID, &user.OrganizationID, &user.Role, &user.CreatedAt)
+	if err != nil {
+		return User{}, translatePostgresError(err)
+	}
+
+	tag, err := tx.Exec(ctx,
+		"UPDATE organizer_invites SET used_at=clock_timestamp(),accepted_by_user_id=$2 "+
+			"WHERE id=$1 AND used_at IS NULL AND revoked_at IS NULL AND expires_at>clock_timestamp()",
+		inviteID, user.ID,
+	)
+	if err != nil {
+		return User{}, fmt.Errorf("consume organizer invitation: %w", err)
+	}
+	if tag.RowsAffected() != 1 {
+		return User{}, ErrOrganizerInviteInvalid
+	}
+	if _, err := tx.Exec(ctx,
+		"INSERT INTO sessions (user_id,token_hash,csrf_token_hash,expires_at) VALUES ($1,$2,$3,$4)",
+		user.ID, session.TokenHash, session.CSRFHash, session.ExpiresAt,
+	); err != nil {
+		return User{}, fmt.Errorf("create organizer registration session: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return User{}, fmt.Errorf("commit organizer invitation acceptance: %w", err)
+	}
+	return user, nil
 }

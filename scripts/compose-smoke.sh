@@ -101,6 +101,29 @@ curl --fail --silent --show-error "$BASE_URL/api/v1/groups" | jq -e --arg group 
 ORGANIZATION_PAYLOAD='{"name":"CI Organization"}'
 post_json "$BASE_URL/api/v1/admin/organizations" "$ADMIN_COOKIE" "$ADMIN_CSRF" "$ORGANIZATION_PAYLOAD" "$TMP_DIR/organization-create.json"
 ORGANIZATION_ID="$(jq -er '.data.id' "$TMP_DIR/organization-create.json")"
+
+echo 'Creating and redeeming a one-time organizer invitation...'
+INVITE_PAYLOAD="$(jq -cn --arg id "$ORGANIZATION_ID" '{organizationId:$id,expiresInHours:24}')"
+post_json "$BASE_URL/api/v1/admin/organizer-invites" "$ADMIN_COOKIE" "$ADMIN_CSRF" "$INVITE_PAYLOAD" "$TMP_DIR/organizer-invite.json"
+INVITE_TOKEN="$(jq -er '.data.token' "$TMP_DIR/organizer-invite.json")"
+INVITED_ORGANIZER_EMAIL="campus-invited-$(date +%s)-${RANDOM}@example.test"
+INVITE_INSPECT_PAYLOAD="$(jq -cn --arg token "$INVITE_TOKEN" '{inviteToken:$token}')"
+curl --fail --silent --show-error -H "Origin: $ORIGIN" -H 'Content-Type: application/json' \
+  --data-binary "$INVITE_INSPECT_PAYLOAD" "$BASE_URL/api/v1/auth/organizer-invites/inspect" > "$TMP_DIR/invite-inspect.json" \
+  || { cat "$TMP_DIR/invite-inspect.json" >&2 2>/dev/null || true; fail 'organizer invitation inspection failed'; }
+jq -e --arg org "$ORGANIZATION_ID" '.data.organizationId == $org' "$TMP_DIR/invite-inspect.json" >/dev/null || fail 'invitation preview did not expose its bound organization'
+INVITED_PASSWORD="$(openssl rand -hex 24)"
+INVITE_ACCEPT_PAYLOAD="$(jq -cn --arg token "$INVITE_TOKEN" --arg name 'CAMPUS Invited Organizer' --arg email "$INVITED_ORGANIZER_EMAIL" --arg password "$INVITED_PASSWORD" '{inviteToken:$token,fullName:$name,email:$email,password:$password}')"
+INVITED_COOKIE="$TMP_DIR/invited-organizer.cookies"
+curl --fail --silent --show-error --cookie-jar "$INVITED_COOKIE" -H "Origin: $ORIGIN" -H 'Content-Type: application/json' \
+  --data-binary "$INVITE_ACCEPT_PAYLOAD" "$BASE_URL/api/v1/auth/organizer-invites/accept" > "$TMP_DIR/invite-accept.json" \
+  || { cat "$TMP_DIR/invite-accept.json" >&2 2>/dev/null || true; fail 'organizer invitation acceptance failed'; }
+jq -e --arg org "$ORGANIZATION_ID" '.data.user.role == "organizer" and .data.user.organizationId == $org' "$TMP_DIR/invite-accept.json" >/dev/null || fail 'invitation did not create an organizer bound to the selected organization'
+curl --fail --silent --show-error --cookie "$INVITED_COOKIE" "$BASE_URL/api/v1/auth/me" | jq -e '.data.user.role == "organizer"' >/dev/null || fail 'invited organizer session was not restored'
+expect_status 422 "$TMP_DIR/invite-replay.json" -H "Origin: $ORIGIN" -H 'Content-Type: application/json' \
+  --data-binary "$INVITE_ACCEPT_PAYLOAD" "$BASE_URL/api/v1/auth/organizer-invites/accept"
+jq -e '.error.code == "invalid_invite"' "$TMP_DIR/invite-replay.json" >/dev/null || fail 'used organizer invitation was accepted more than once'
+
 login "$ORGANIZER_EMAIL" "$ORGANIZER_PASSWORD" "$ORGANIZER_COOKIE"
 login "$OTHER_ORGANIZER_EMAIL" "$OTHER_ORGANIZER_PASSWORD" "$OTHER_ORGANIZER_COOKIE"
 ORGANIZER_CSRF="$(cat "$TMP_DIR/csrf-organizer.cookies.txt")"

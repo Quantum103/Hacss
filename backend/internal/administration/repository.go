@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"time"
 
 	"github.com/Quantum103/Hacss/backend/internal/events"
 	"github.com/jackc/pgx/v5"
@@ -25,6 +26,9 @@ type Repository interface {
 	RemoveCurator(context.Context, string, string) error
 	ListOrganizers(context.Context, string) ([]Organizer, error)
 	AssignOrganizerOrganization(context.Context, string, string, string) (Organizer, error)
+	CreateOrganizerInvite(context.Context, string, string, []byte, time.Time) (OrganizerInvite, error)
+	ListOrganizerInvites(context.Context, string) ([]OrganizerInvite, error)
+	RevokeOrganizerInvite(context.Context, string, string) error
 }
 
 type PostgresRepository struct {
@@ -417,6 +421,97 @@ func (r *PostgresRepository) AssignOrganizerOrganization(ctx context.Context, ac
 		return Organizer{}, fmt.Errorf("commit organizer organization assignment: %w", err)
 	}
 	return item, nil
+}
+
+
+func (r *PostgresRepository) CreateOrganizerInvite(ctx context.Context, actorID, organizationID string, tokenHash []byte, expiresAt time.Time) (OrganizerInvite, error) {
+	tx, err := beginAdminTx(ctx, r.pool, actorID)
+	if err != nil {
+		return OrganizerInvite{}, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var item OrganizerInvite
+	err = tx.QueryRow(ctx,
+		"INSERT INTO organizer_invites (organization_id,token_hash,created_by_admin_id,expires_at) "+
+			"SELECT o.id,$3,$1,$4 FROM organizations o WHERE o.id=$2 "+
+			"RETURNING id::text,organization_id::text,created_at,expires_at,used_at,accepted_by_user_id::text,revoked_at",
+		actorID, organizationID, tokenHash, expiresAt,
+	).Scan(&item.ID, &item.OrganizationID, &item.CreatedAt, &item.ExpiresAt, &item.UsedAt, &item.AcceptedByUserID, &item.RevokedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return OrganizerInvite{}, events.NewAPIError(http.StatusNotFound, "organization_not_found", "The requested organization was not found.", nil)
+	}
+	if err != nil {
+		return OrganizerInvite{}, fmt.Errorf("create organizer invitation: %w", err)
+	}
+	if err := tx.QueryRow(ctx, "SELECT name FROM organizations WHERE id=$1", item.OrganizationID).Scan(&item.OrganizationName); err != nil {
+		return OrganizerInvite{}, fmt.Errorf("load organizer invitation organization: %w", err)
+	}
+	item.Status = "active"
+	if err := tx.Commit(ctx); err != nil {
+		return OrganizerInvite{}, fmt.Errorf("commit organizer invitation: %w", err)
+	}
+	return item, nil
+}
+
+func (r *PostgresRepository) ListOrganizerInvites(ctx context.Context, actorID string) ([]OrganizerInvite, error) {
+	if err := ensureAdmin(ctx, r.pool, actorID); err != nil {
+		return nil, err
+	}
+	rows, err := r.pool.Query(ctx,
+		"SELECT i.id::text,i.organization_id::text,o.name,i.created_at,i.expires_at,i.used_at,"+
+			"i.accepted_by_user_id::text,i.revoked_at,"+
+			"CASE WHEN i.revoked_at IS NOT NULL THEN 'revoked' "+
+			"WHEN i.used_at IS NOT NULL THEN 'used' "+
+			"WHEN i.expires_at<=clock_timestamp() THEN 'expired' ELSE 'active' END "+
+			"FROM organizer_invites i JOIN organizations o ON o.id=i.organization_id "+
+			"ORDER BY i.created_at DESC,i.id DESC")
+	if err != nil {
+		return nil, fmt.Errorf("list organizer invitations: %w", err)
+	}
+	defer rows.Close()
+	items := make([]OrganizerInvite, 0)
+	for rows.Next() {
+		var item OrganizerInvite
+		if err := rows.Scan(&item.ID, &item.OrganizationID, &item.OrganizationName, &item.CreatedAt, &item.ExpiresAt, &item.UsedAt, &item.AcceptedByUserID, &item.RevokedAt, &item.Status); err != nil {
+			return nil, fmt.Errorf("scan organizer invitation: %w", err)
+		}
+		items = append(items, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate organizer invitations: %w", err)
+	}
+	return items, nil
+}
+
+func (r *PostgresRepository) RevokeOrganizerInvite(ctx context.Context, actorID, inviteID string) error {
+	tx, err := beginAdminTx(ctx, r.pool, actorID)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	tag, err := tx.Exec(ctx,
+		"UPDATE organizer_invites SET revoked_at=clock_timestamp() "+
+			"WHERE id=$1 AND used_at IS NULL AND revoked_at IS NULL AND expires_at>clock_timestamp()",
+		inviteID,
+	)
+	if err != nil {
+		return fmt.Errorf("revoke organizer invitation: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		var exists bool
+		if err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM organizer_invites WHERE id=$1)", inviteID).Scan(&exists); err != nil {
+			return fmt.Errorf("check organizer invitation: %w", err)
+		}
+		if !exists {
+			return events.NewAPIError(http.StatusNotFound, "invite_not_found", "The requested invitation was not found.", nil)
+		}
+		return events.NewAPIError(http.StatusConflict, "invite_not_active", "Only an unused, unexpired invitation can be revoked.", nil)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit organizer invitation revocation: %w", err)
+	}
+	return nil
 }
 
 func translateWriteError(err error, constraint, code string) error {

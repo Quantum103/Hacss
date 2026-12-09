@@ -380,3 +380,137 @@ func TestPublicRegistrationRequiresAdminManagedStudentGroup(t *testing.T) {
 		t.Fatalf("public signup must reject an unlisted group, got %d: %s", recorder.Code, recorder.Body.String())
 	}
 }
+
+func TestOrganizerInvitationLifecycle(t *testing.T) {
+	f := newTestFixture(t)
+
+	denied := f.request(http.MethodPost, "/admin/organizer-invites", `{"organizationId":"00000000-0000-4000-8000-000000000001"}`, f.studentCookie, "")
+	if denied.Code != http.StatusForbidden {
+		t.Fatalf("student must not create invitations, got %d", denied.Code)
+	}
+
+	organizationResponse := f.request(http.MethodPost, "/admin/organizations", `{"name":"Invitation Organization"}`, f.adminCookie, f.adminCSRF)
+	if organizationResponse.Code != http.StatusCreated {
+		t.Fatalf("create invitation organization: %d %s", organizationResponse.Code, organizationResponse.Body.String())
+	}
+	organization := readData[administration.Organization](t, organizationResponse)
+
+	createdResponse := f.request(http.MethodPost, "/admin/organizer-invites",
+		`{"organizationId":"`+organization.ID+`","expiresInHours":72}`, f.adminCookie, f.adminCSRF)
+	if createdResponse.Code != http.StatusCreated {
+		t.Fatalf("create organizer invite: %d %s", createdResponse.Code, createdResponse.Body.String())
+	}
+	created := readData[administration.CreatedOrganizerInvite](t, createdResponse)
+	if created.Token == "" || created.Invite.OrganizationID != organization.ID || created.Invite.Status != "active" {
+		t.Fatalf("unexpected created invitation: %+v", created)
+	}
+	if len(created.Token) != 43 {
+		t.Fatalf("unexpected token length %d", len(created.Token))
+	}
+
+	var storedHash []byte
+	if err := f.pool.QueryRow(context.Background(), "SELECT token_hash FROM organizer_invites WHERE id=$1", created.Invite.ID).Scan(&storedHash); err != nil {
+		t.Fatal(err)
+	}
+	expectedHash := sha256.Sum256([]byte(created.Token))
+	if !bytes.Equal(storedHash, expectedHash[:]) || bytes.Equal(storedHash, []byte(created.Token)) {
+		t.Fatal("database must store only SHA-256 token hash")
+	}
+
+	listResponse := f.request(http.MethodGet, "/admin/organizer-invites", "", f.adminCookie, "")
+	if listResponse.Code != http.StatusOK {
+		t.Fatalf("list organizer invites: %d %s", listResponse.Code, listResponse.Body.String())
+	}
+	if strings.Contains(listResponse.Body.String(), created.Token) {
+		t.Fatal("invitation listing must never expose the raw token")
+	}
+	listed := readData[[]administration.OrganizerInvite](t, listResponse)
+	if len(listed) != 1 || listed[0].Status != "active" {
+		t.Fatalf("unexpected invitation listing: %+v", listed)
+	}
+
+	inspectBody := `{"inviteToken":"` + created.Token + `"}`
+	previewResponse := f.request(http.MethodPost, "/auth/organizer-invites/inspect", inspectBody, "", "")
+	if previewResponse.Code != http.StatusOK {
+		t.Fatalf("inspect organizer invite: %d %s", previewResponse.Code, previewResponse.Body.String())
+	}
+	preview := readData[auth.OrganizerInvitePreview](t, previewResponse)
+	if preview.OrganizationID != organization.ID || preview.OrganizationName != organization.Name {
+		t.Fatalf("invite preview returned wrong organization: %+v", preview)
+	}
+
+	acceptBody := `{"inviteToken":"` + created.Token + `","fullName":"New Organizer","email":"new-organizer@example.test","password":"long-enough-password"}`
+	acceptedResponse := f.request(http.MethodPost, "/auth/organizer-invites/accept", acceptBody, "", "")
+	if acceptedResponse.Code != http.StatusCreated {
+		t.Fatalf("accept organizer invite: %d %s", acceptedResponse.Code, acceptedResponse.Body.String())
+	}
+	var accepted struct {
+		User auth.User `json:"user"`
+	}
+	accepted = readData[struct {
+		User auth.User `json:"user"`
+	}](t, acceptedResponse)
+	if accepted.User.Role != auth.RoleOrganizer || accepted.User.OrganizationID == nil || *accepted.User.OrganizationID != organization.ID {
+		t.Fatalf("organizer role and organization must be assigned by server: %+v", accepted.User)
+	}
+	var cookieValue string
+	for _, cookie := range acceptedResponse.Result().Cookies() {
+		if cookie.Name == "campus_session" {
+			cookieValue = cookie.Value
+		}
+	}
+	if cookieValue == "" {
+		t.Fatal("successful invite acceptance must establish a session cookie")
+	}
+	meResponse := f.request(http.MethodGet, "/auth/me", "", cookieValue, "")
+	if meResponse.Code != http.StatusOK {
+		t.Fatalf("new organizer session must authenticate: %d %s", meResponse.Code, meResponse.Body.String())
+	}
+
+	replay := f.request(http.MethodPost, "/auth/organizer-invites/accept",
+		`{"inviteToken":"`+created.Token+`","fullName":"Replay Account","email":"replay@example.test","password":"long-enough-password"}`, "", "")
+	if replay.Code != http.StatusUnprocessableEntity || !strings.Contains(replay.Body.String(), "invalid_invite") {
+		t.Fatalf("used invitation must not be reusable: %d %s", replay.Code, replay.Body.String())
+	}
+	usedList := readData[[]administration.OrganizerInvite](t, f.request(http.MethodGet, "/admin/organizer-invites", "", f.adminCookie, ""))
+	if len(usedList) != 1 || usedList[0].Status != "used" || usedList[0].AcceptedByUserID == nil {
+		t.Fatalf("used invitation status/audit data missing: %+v", usedList)
+	}
+
+	revokedResponse := f.request(http.MethodPost, "/admin/organizer-invites",
+		`{"organizationId":"`+organization.ID+`","expiresInHours":24}`, f.adminCookie, f.adminCSRF)
+	if revokedResponse.Code != http.StatusCreated {
+		t.Fatalf("create revocation test invite: %d %s", revokedResponse.Code, revokedResponse.Body.String())
+	}
+	revokedInvite := readData[administration.CreatedOrganizerInvite](t, revokedResponse)
+	revokeResponse := f.request(http.MethodDelete, "/admin/organizer-invites/"+revokedInvite.Invite.ID, "", f.adminCookie, f.adminCSRF)
+	if revokeResponse.Code != http.StatusNoContent {
+		t.Fatalf("revoke organizer invite: %d %s", revokeResponse.Code, revokeResponse.Body.String())
+	}
+	revokedInspect := f.request(http.MethodPost, "/auth/organizer-invites/inspect",
+		`{"inviteToken":"`+revokedInvite.Token+`"}`, "", "")
+	if revokedInspect.Code != http.StatusUnprocessableEntity || !strings.Contains(revokedInspect.Body.String(), "invalid_invite") {
+		t.Fatalf("revoked invitation must not be inspectable: %d %s", revokedInspect.Code, revokedInspect.Body.String())
+	}
+
+	expiredResponse := f.request(http.MethodPost, "/admin/organizer-invites",
+		`{"organizationId":"`+organization.ID+`","expiresInHours":1}`, f.adminCookie, f.adminCSRF)
+	if expiredResponse.Code != http.StatusCreated {
+		t.Fatalf("create expiry test invite: %d %s", expiredResponse.Code, expiredResponse.Body.String())
+	}
+	expiredInvite := readData[administration.CreatedOrganizerInvite](t, expiredResponse)
+	if _, err := f.pool.Exec(context.Background(), "UPDATE organizer_invites SET expires_at=clock_timestamp()-interval '1 second' WHERE id=$1", expiredInvite.Invite.ID); err != nil {
+		t.Fatal(err)
+	}
+	expiredInspect := f.request(http.MethodPost, "/auth/organizer-invites/inspect",
+		`{"inviteToken":"`+expiredInvite.Token+`"}`, "", "")
+	if expiredInspect.Code != http.StatusUnprocessableEntity || !strings.Contains(expiredInspect.Body.String(), "invalid_invite") {
+		t.Fatalf("expired invitation must not be inspectable: %d %s", expiredInspect.Code, expiredInspect.Body.String())
+	}
+
+	invalidLifetime := f.request(http.MethodPost, "/admin/organizer-invites",
+		`{"organizationId":"`+organization.ID+`","expiresInHours":721}`, f.adminCookie, f.adminCSRF)
+	if invalidLifetime.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("invitation lifetime above 30 days must be rejected, got %d", invalidLifetime.Code)
+	}
+}

@@ -69,3 +69,71 @@ export async function getModerationLogs(eventID: string, signal?: AbortSignal): 
   );
   return { items: response?.data ?? [], pagination: response?.pagination };
 }
+
+export type AdminOrganization = {
+  id: string;
+  name: string;
+  organizerCount: number;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type AdminOrganizerInvite = {
+  id: string;
+  organizationId: string;
+  organizationName: string;
+  createdAt: string;
+  expiresAt: string;
+  usedAt: string | null;
+  acceptedByUserId: string | null;
+  revokedAt: string | null;
+  status: 'active' | 'expired' | 'used' | 'revoked';
+};
+
+export type CreatedAdminOrganizerInvite = {
+  invite: AdminOrganizerInvite;
+  token: string;
+};
+
+export async function listAdminOrganizations(signal?: AbortSignal): Promise<AdminOrganization[]> {
+  const response = await apiRequest<AdminOrganization[]>('/admin/organizations', { signal });
+  return response?.data ?? [];
+}
+
+export async function createAdminOrganization(name: string, csrfToken: string): Promise<AdminOrganization> {
+  const response = await apiRequest<AdminOrganization>('/admin/organizations', {
+    method: 'POST',
+    body: { name: name.trim() },
+    csrfToken,
+  });
+  if (!response?.data) throw new Error('Сервер не вернул созданную организацию.');
+  return response.data;
+}
+
+export async function listAdminOrganizerInvites(signal?: AbortSignal): Promise<AdminOrganizerInvite[]> {
+  const response = await apiRequest<AdminOrganizerInvite[]>('/admin/organizer-invites', { signal });
+  return response?.data ?? [];
+}
+
+export async function createAdminOrganizerInvite(
+  organizationId: string,
+  expiresInHours: number,
+  csrfToken: string,
+): Promise<CreatedAdminOrganizerInvite> {
+  const response = await apiRequest<CreatedAdminOrganizerInvite>('/admin/organizer-invites', {
+    method: 'POST',
+    body: { organizationId, expiresInHours },
+    csrfToken,
+  });
+  if (!response?.data?.invite?.id || !response.data.token) {
+    throw new Error('Сервер не вернул ссылку приглашения.');
+  }
+  return response.data;
+}
+
+export async function revokeAdminOrganizerInvite(inviteId: string, csrfToken: string): Promise<void> {
+  await apiRequest<never>('/admin/organizer-invites/' + encodeURIComponent(inviteId), {
+    method: 'DELETE',
+    csrfToken,
+  });
+}
