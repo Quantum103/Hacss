@@ -1,0 +1,144 @@
+package auth
+
+import (
+	"context"
+	"bytes"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"os"
+	"strings"
+	"path/filepath"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+func TestPostgresAuthIntegration(t *testing.T) {
+	dsn := os.Getenv("CAMPUS_TEST_DATABASE_URL")
+	if dsn == "" { t.Skip("set CAMPUS_TEST_DATABASE_URL to run PostgreSQL integration tests") }
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	adminCfg, err := pgxpool.ParseConfig(dsn)
+	if err != nil { t.Fatal(err) }
+	admin, err := pgxpool.NewWithConfig(ctx, adminCfg)
+	if err != nil { t.Fatal(err) }
+	defer admin.Close()
+
+	randomName := make([]byte, 8)
+	if _, err := rand.Read(randomName); err != nil { t.Fatal(err) }
+	schema := "campus_auth_test_" + hex.EncodeToString(randomName)
+	if _, err := admin.Exec(ctx, "CREATE SCHEMA "+schema); err != nil { t.Fatal(err) }
+	defer func() { _, _ = admin.Exec(context.Background(), "DROP SCHEMA "+schema+" CASCADE") }()
+
+	testCfg, err := pgxpool.ParseConfig(dsn)
+	if err != nil { t.Fatal(err) }
+	testCfg.ConnConfig.RuntimeParams["search_path"] = schema
+	pool, err := pgxpool.NewWithConfig(ctx, testCfg)
+	if err != nil { t.Fatal(err) }
+	defer pool.Close()
+
+	applyMigration := func(name string) {
+		t.Helper()
+		migration, err := os.ReadFile(filepath.Join("..", "..", "migrations", name))
+		if err != nil { t.Fatal(err) }
+		for _, statement := range strings.Split(string(migration), ";") {
+			statement = strings.TrimSpace(statement)
+			if statement == "" { continue }
+			if _, err := pool.Exec(ctx, statement); err != nil { t.Fatalf("apply %s: %v", name, err) }
+		}
+	}
+	applyMigration("000001_initial_schema.up.sql")
+	if _, err := pool.Exec(ctx, "INSERT INTO users (full_name,email,password_hash,role) VALUES ('Legacy Student','legacy@example.edu','test-hash','student')"); err != nil { t.Fatal(err) }
+	applyMigration("000002_add_student_group.up.sql")
+
+	var legacyGroup *string
+	if err := pool.QueryRow(ctx, "SELECT student_group FROM users WHERE email='legacy@example.edu'").Scan(&legacyGroup); err != nil { t.Fatal(err) }
+	if legacyGroup != nil { t.Fatalf("migration must not invent a group for legacy users: %q", *legacyGroup) }
+	if _, err := pool.Exec(ctx, "INSERT INTO users (full_name,email,password_hash,role) VALUES ('Missing Group','missing@example.edu','test-hash','student')"); err == nil {
+		t.Fatal("student row without group must be rejected after migration")
+	}
+
+	repository := NewPostgresRepository(pool)
+	service, err := NewService(repository, testHasher{})
+	if err != nil { t.Fatal(err) }
+
+	var wg sync.WaitGroup
+	errs := make(chan error, 2)
+	for i := 0; i < 2; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, err := service.Register(ctx, RegisterInput{FullName: "Concurrent Student", Group: "CS-01", Email: "race@example.edu", Password: "long-enough-password"})
+			errs <- err
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	successes, duplicates := 0, 0
+	for err := range errs {
+		if err == nil { successes++ } else if errors.Is(err, ErrEmailAlreadyExists) { duplicates++ } else { t.Fatalf("unexpected concurrent register error: %v", err) }
+	}
+	if successes != 1 || duplicates != 1 { t.Fatalf("expected one winner and one conflict, got success=%d conflicts=%d", successes, duplicates) }
+
+	registration, err := service.Register(ctx, RegisterInput{FullName: "Session Student", Group: "CS-02", Email: "session@example.edu", Password: "long-enough-password"})
+	if err != nil { t.Fatal(err) }
+	if registration.User.Role != RoleStudent || registration.User.Group == nil || *registration.User.Group != "CS-02" { t.Fatalf("student group not persisted: %+v", registration.User) }
+	tokenHash := hashToken(registration.Token)
+	var storedHash []byte
+	var sessionID string
+	if err := pool.QueryRow(ctx, "SELECT id::text,token_hash FROM sessions WHERE token_hash=$1", tokenHash).Scan(&sessionID, &storedHash); err != nil { t.Fatal(err) }
+	if len(storedHash) != sha256.Size { t.Fatalf("session token hash must be 32 bytes, got %d", len(storedHash)) }
+	principal, err := service.Authenticate(ctx, registration.Token)
+	if err != nil { t.Fatal(err) }
+	csrf, err := service.IssueCSRF(ctx, principal.SessionID)
+	if err != nil { t.Fatal(err) }
+	valid, err := service.ValidateCSRF(ctx, principal.SessionID, csrf)
+	if err != nil || !valid { t.Fatalf("valid CSRF token rejected: %v %v", valid, err) }
+	storedCSRFHash, err := repository.GetCSRFHash(ctx, principal.SessionID)
+	if err != nil { t.Fatal(err) }
+	expectedCSRFHash := sha256.Sum256([]byte(csrf))
+	if len(storedCSRFHash) != sha256.Size || !bytes.Equal(storedCSRFHash, expectedCSRFHash[:]) {
+		t.Fatal("database must contain only the SHA-256 hash of the CSRF token")
+	}
+	if err := service.RevokeSession(ctx, principal.SessionID); err != nil { t.Fatal(err) }
+	if _, err := service.Authenticate(ctx, registration.Token); !errors.Is(err, ErrInvalidSession) { t.Fatalf("revoked session was accepted: %v", err) }
+
+	expired, err := service.Register(ctx, RegisterInput{FullName: "Expired Student", Group: "CS-03", Email: "expired@example.edu", Password: "long-enough-password"})
+	if err != nil { t.Fatal(err) }
+	expiredHash := hashToken(expired.Token)
+	if _, err := pool.Exec(ctx, "UPDATE sessions SET expires_at=clock_timestamp()-interval '1 second' WHERE token_hash=$1", expiredHash); err != nil { t.Fatal(err) }
+	if _, err := service.Authenticate(ctx, expired.Token); !errors.Is(err, ErrInvalidSession) { t.Fatalf("expired session was accepted: %v", err) }
+
+	// Verify privileged account creation before rolling back the group migration.
+	privilegedService, err := NewService(NewPostgresRepository(pool), testHasher{})
+	if err != nil { t.Fatal(err) }
+	if err := privilegedService.CreatePrivilegedUser(ctx, "Campus Organizer", "organizer@example.edu", "long-enough-password", RoleOrganizer); err != nil { t.Fatal(err) }
+	if err := privilegedService.CreatePrivilegedUser(ctx, "Attempted Escalation", "organizer@example.edu", "different-long-password", RoleAdmin); !errors.Is(err, ErrEmailAlreadyExists) {
+		t.Fatalf("existing privileged user's role must not be changed automatically: %v", err)
+	}
+	var organizerRole Role
+	var organizerGroup *string
+	if err := pool.QueryRow(ctx, "SELECT role, student_group FROM users WHERE email='organizer@example.edu'").Scan(&organizerRole, &organizerGroup); err != nil { t.Fatal(err) }
+	if organizerRole != RoleOrganizer || organizerGroup != nil { t.Fatalf("unexpected privileged account values: role=%s group=%v", organizerRole, organizerGroup) }
+
+	downMigration, err := os.ReadFile(filepath.Join("..", "..", "migrations", "000002_add_student_group.down.sql"))
+	if err != nil { t.Fatal(err) }
+	for _, statement := range strings.Split(string(downMigration), ";") {
+		statement = strings.TrimSpace(statement)
+		if statement == "" { continue }
+		if _, err := pool.Exec(ctx, statement); err != nil { t.Fatalf("roll back migration 000002: %v", err) }
+	}
+	var columnExists bool
+	if err := pool.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema=$1 AND table_name='users' AND column_name='student_group')", schema).Scan(&columnExists); err != nil { t.Fatal(err) }
+	if columnExists { t.Fatal("student_group still exists after rolling back migration 000002") }
+
+}
+
+func hashToken(token string) []byte {
+	hash := sha256.Sum256([]byte(token))
+	return hash[:]
+}

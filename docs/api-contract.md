@@ -92,7 +92,7 @@ Production: `__Host-campus_session`; атрибуты `HttpOnly; Secure; SameSit
 
 На каждую сессию генерируется отдельный CSRF token; в БД только SHA-256 hash. После login/register клиент вызывает `GET /auth/csrf`; затем отправляет токен в заголовке `X-CSRF-Token` для всех authenticated state-changing запросов. Хранить токен только в памяти приложения, не в localStorage и не в HttpOnly cookie. Backend сравнивает hash constant-time и проверяет Origin по точному allowlist.
 
-Login/register также требуют Origin validation, даже когда session ещё нет. SameSite=Lax — дополнительная защита, не замена CSRF. CORS credentials допускается только с точными разрешёнными origin, wildcard запрещён.
+Login/register также требуют Origin validation, даже когда session ещё нет. Origin обязателен и сравнивается с точным allowlist FRONTEND_ORIGINS; Referer не является fallback. IP для rate limiting берётся из RemoteAddr; X-Forwarded-For учитывается только когда непосредственный peer входит в TRUSTED_PROXIES (список IP/CIDR), цепочка разбирается справа налево. SameSite=Lax — дополнительная защита, не замена CSRF. CORS credentials допускается только с точными разрешёнными origin, wildcard запрещён. Login ограничен 10 попытками на IP за 15 минут, register — 5 попытками на IP за час; лимитер in-memory действует на один экземпляр backend.
 
 ### 2.3 Клиентская инициализация
 
@@ -107,6 +107,7 @@ Login/register также требуют Origin validation, даже когда 
   "id": "0fa7ff0e-1bf5-4d7f-9f93-bfcacb7bd3ac",
   "email": "student@example.edu",
   "fullName": "Иван Иванов",
+  "group": "ИС-21",
   "role": "student",
   "createdAt": "2026-12-09T08:00:00Z"
 }
@@ -166,11 +167,12 @@ Request:
 {
   "email": "student@example.edu",
   "password": "a-long-password-value",
-  "fullName": "Иван Иванов"
+  "fullName": "Иван Иванов",
+  "group": "ИС-21"
 }
 ```
 
-Правила: email trim/lowercase; password 12–128 символов; fullName 1–120 символов после trim. Поле role не принимается. Сервер всегда создаёт student, создаёт session, выставляет cookie. Ответ `201`:
+Правила: email trim/lowercase; password 12–128 символов; fullName 1–120 символов после trim; group обязателен и имеет длину 1–64 символа после trim. Поля role и studentGroup не принимаются: клиент передаёт именно group, а сервер всегда создаёт student. Создание пользователя и session выполняется одной транзакцией; сервер выставляет cookie. Неизвестные поля JSON отклоняются. Ответ `201`:
 
 ```json
 { "data": { "user": { "id": "0fa7ff0e-1bf5-4d7f-9f93-bfcacb7bd3ac", "email": "student@example.edu", "fullName": "Иван Иванов", "role": "student", "createdAt": "2026-12-09T08:00:00Z" } } }
@@ -215,11 +217,11 @@ Query parameters:
 
 ### GET /auth/me
 
-Ответ `200 { "data": { "user": User } }`. Роль должна читаться из users на Backend при авторизации запроса.
+Ответ `200 { "data": { "user": User } }`. User содержит `group` (для organizer/admin может быть `null`). Роль должна читаться из users на Backend при авторизации каждого запроса.
 
 ### GET /auth/csrf
 
-Ответ `200 { "data": { "csrfToken": "base64url-random-token" } }`; `Cache-Control: no-store`.
+Ответ `200 { "data": { "csrfToken": "base64url-random-token" } }`; `Cache-Control: no-store`. При каждом вызове сервер генерирует новый CSRF token и заменяет его SHA-256 hash в текущей записи session. Предыдущий CSRF token сразу перестаёт действовать; клиент должен хранить полученное значение только в памяти.
 
 ### POST /auth/logout
 

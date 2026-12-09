@@ -53,6 +53,7 @@ CAMPUS — веб-приложение «Афиша колледжа». Студ
 ```text
 backend/
   cmd/api/main.go
+  cmd/create-user/main.go
   internal/
     config/                 # конфигурация из env, проверка обязательных параметров
     platform/
@@ -61,8 +62,10 @@ backend/
       security/              # cookies, CSRF, password hashing helpers
     auth/
       handler.go
+      middleware.go
       service.go
       repository.go
+      password.go
       model.go
     users/
       repository.go
@@ -88,12 +91,12 @@ backend/
 
 Ответственность модулей:
 
-- **auth**: публичная регистрация студента, login/logout, проверка сессии, CSRF. Создание пользователя — только с ролью student.
+- **auth**: публичная регистрация студента с ФИО, group, email и Argon2id password hash; login/logout, server sessions, CSRF и reusable authentication/RBAC middleware. Создание пользователя через публичный API — только с ролью student; organizer/admin создаются только CLI-процедурой cmd/create-user.
 - **users**: модель пользователя, чтение профиля и актуальной роли. Привилегированные аккаунты создаются вне публичного HTTP API.
 - **events**: CRUD мероприятий, публичная афиша, фильтрация, проверка владельца и переходы статусов при редактировании.
 - **registrations**: регистрация/отмена, защита от дублей и переполнения, список участников и CSV.
 - **moderation**: очередь проверки, approve/reject, журнал переходов статуса.
-- **platform**: конфигурация, БД, router, middleware, общая инфраструктура без бизнес-правил.
+- **platform**: конфигурация, БД, router, middleware, общая инфраструктура без бизнес-правил. Существующий bootstrap P.01 сохраняет вызов NewRouter(logger, pool, timeout); router монтирует auth из текущей конфигурации и PostgreSQL pool.
 
 Файлы могут быть сгруппированы по слоям (`domain`, `application`, `transport/http`, `storage/postgres`), но границы модулей и контракты должны сохраняться. Не создавать абстракции/слои без реальной необходимости.
 
@@ -140,7 +143,7 @@ Frontend получает пользователя и роль через `GET /
 Обязательные таблицы MVP: `users`, `sessions`, `events`, `registrations`, `moderation_logs`. Поля, FK, CHECK, уникальность и индексы определены в [db-schema.md](db-schema.md).
 
 - User имеет ровно одну роль.
-- Session принадлежит одному User; исходные session и CSRF токены в БД не хранятся.
+- Session принадлежит одному User; исходные session и CSRF токены в БД не хранятся. Пользователь хранит student_group: для новых student значение обязательно, для organizer/admin допускается NULL.
 - Event принадлежит одному Organizer; category принимает только `educational`, `sports`, `cultural` или `career`.
 - Registration связывает Student и Event. Для пары student/event существует максимум одна active строка; cancelled строки сохраняются как история. Повторная регистрация после отмены создаёт новую active строку.
 - ModerationLog фиксирует переход статуса с актором и временем.
@@ -196,15 +199,15 @@ Frontend получает пользователя и роль через `GET /
 - На каждую сессию создаётся отдельный случайный CSRF token; в БД хранится только SHA-256-хеш.
 - `GET /api/v1/auth/csrf` возвращает токен клиенту по действующей сессии; клиент держит его в памяти и передаёт заголовком `X-CSRF-Token` при каждом state-changing запросе.
 - CSRF token не хранится в localStorage и не помещается в HttpOnly cookie.
-- Backend дополнительно проверяет Origin (и при необходимости Referer) по точному allowlist origin приложения.
+- Backend проверяет обязательный Origin по точному allowlist origin приложения из FRONTEND_ORIGINS; wildcard запрещён. GET /auth/csrf перевыпускает токен и заменяет его hash, так как восстановить исходный токен из SHA-256 невозможно.
 - Login/register также требуют строгой Origin-проверки, так как сессии ещё нет.
 - CORS по умолчанию same-origin. При раздельных origin разрешается только точный allowlist с credentials; wildcard запрещён.
 
 ### 9.3 Остальные меры
 
-- Пароли хешируются Argon2id; plaintext и обратимое шифрование паролей запрещены.
+- Пароли хешируются Argon2id (m=65536 KiB, t=3, p=2); plaintext и обратимое шифрование паролей запрещены.
 - Длина пароля при регистрации: 12–128 символов; пароль молча не обрезать.
-- Login/register ограничиваются rate limit; внешнее сообщение о неизвестном email и неверном пароле одинаковое.
+- Login/register ограничиваются in-memory rate limit на клиентский IP (10 login / 15 минут; 5 register / час). X-Forwarded-For доверяется только от непосредственного proxy, указанного в TRUSTED_PROXIES; цепочка разбирается справа налево. Для нескольких API replicas потребуется общий limiter, который не входит в текущий scope. Внешнее сообщение о неизвестном email и неверном пароле одинаковое.
 - Секреты поступают из env/secret manager, не попадают в исходники и логи.
 - Auth/CSRF ответы имеют `Cache-Control: no-store`.
 - CSV проверяется на formula injection.

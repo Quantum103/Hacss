@@ -44,11 +44,12 @@ users 1 ───── N moderation_logs         (actor_user_id)
 | email | varchar(254) | Нет | lowercase/trim, UNIQUE |
 | password_hash | text | Нет | Argon2id PHC hash |
 | full_name | varchar(120) | Нет | Непустое отображаемое имя |
+| student_group | varchar(64) | Да | Для новых student обязательно; organizer/admin могут иметь NULL |
 | role | varchar(16) | Нет | Default student |
 | created_at | timestamptz | Нет | default now() |
 | updated_at | timestamptz | Нет | default now() |
 
-Ограничения: PK(id); UNIQUE(email); email = lower(btrim(email)); full_name длиной 1–120 символов; role входит в фиксированный набор. Публичная регистрация игнорирует любые поля role и всегда создаёт student. organizer/admin создаются только серверным seed/процедурой; секреты не хранятся в исходниках.
+Ограничения: PK(id); UNIQUE(email); email = lower(btrim(email)); full_name длиной 1–120 символов; role входит в фиксированный набор; student_group, если задана, имеет длину 1–64 символа после trim. Новые student обязаны иметь student_group; organizer/admin могут иметь NULL. Миграция 000002 добавляет правило student_group для новых и изменяемых строк через CHECK NOT VALID, чтобы сохранить legacy student rows без выдумывания группы. Публичная регистрация игнорирует любые поля role и всегда создаёт student, а поле API group записывает в student_group. organizer/admin создаются только серверной CLI-процедурой; секреты не хранятся в исходниках.
 
 Индексы: UNIQUE(email) уже создаёт необходимый индекс. Дополнительный role index не нужен до появления подтверждённого query pattern.
 
@@ -146,12 +147,15 @@ CREATE TABLE users (
     email varchar(254) NOT NULL,
     password_hash text NOT NULL,
     full_name varchar(120) NOT NULL,
+    student_group varchar(64),
     role varchar(16) NOT NULL DEFAULT 'student',
     created_at timestamptz NOT NULL DEFAULT now(),
     updated_at timestamptz NOT NULL DEFAULT now(),
     CONSTRAINT users_email_unique UNIQUE (email),
     CONSTRAINT users_email_normalized CHECK (email = lower(btrim(email))),
     CONSTRAINT users_full_name_length CHECK (char_length(full_name) BETWEEN 1 AND 120),
+    CONSTRAINT users_student_group_length CHECK (student_group IS NULL OR char_length(btrim(student_group)) BETWEEN 1 AND 64),
+    CONSTRAINT users_student_group_required CHECK (role <> 'student' OR student_group IS NOT NULL),
     CONSTRAINT users_role_allowed CHECK (role IN ('student', 'organizer', 'admin'))
 );
 

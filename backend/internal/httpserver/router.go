@@ -1,71 +1,102 @@
 package httpserver
 
 import (
+	"fmt"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
+	"github.com/Quantum103/Hacss/backend/internal/auth"
+	"github.com/Quantum103/Hacss/backend/internal/config"
 	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/go-chi/chi/v5/middleware"
 )
 
 const APIPrefix = "/api/v1"
 
-func NewRouter(logger *slog.Logger, db pinger, readinessTimeout time.Duration) http.Handler {
-	r := chi.NewRouter()
+type RouterOptions struct {
+	AllowedOrigins []string
+	MountAuth func(chi.Router)
+}
+
+func NewRouter(logger *slog.Logger,db pinger,readinessTimeout time.Duration,options ...RouterOptions)http.Handler{
+	var cfg RouterOptions
+	if len(options) > 0 {
+		cfg = options[0]
+	} else if provider, ok := db.(interface{ Raw() *pgxpool.Pool }); ok {
+		// P.01's API bootstrap calls NewRouter(logger, pool, timeout). Wire the
+		// authentication module here so the existing bootstrap remains stable.
+		applicationConfig, err := config.Load()
+		if err != nil {
+			panic(fmt.Errorf("load authentication configuration: %w", err))
+		}
+		service, err := auth.NewService(auth.NewPostgresRepository(provider.Raw()), auth.Argon2idHasher{})
+		if err != nil {
+			panic(fmt.Errorf("initialize authentication service: %w", err))
+		}
+		handler := auth.NewHandler(service, applicationConfig.Security)
+		cfg.AllowedOrigins = applicationConfig.Security.AllowedOrigins
+		cfg.MountAuth = handler.MountRoutes
+	}
+	r:=chi.NewRouter()
 	r.Use(middleware.RequestID)
 	r.Use(requestLogger(logger))
 	r.Use(recoverer(logger))
+	r.Use(corsMiddleware(cfg.AllowedOrigins))
+	r.Get("/health/live",liveHandler)
+	r.Get("/health/ready",readyHandler(db,readinessTimeout))
 
-	r.Get("/health/live", liveHandler)
-	r.Get("/health/ready", readyHandler(db, readinessTimeout))
-
-	// Reserve the versioned API namespace for future domain modules.
-	api := chi.NewRouter()
-	api.NotFound(func(w http.ResponseWriter, r *http.Request) {
-		writeError(w, r, http.StatusNotFound, "not_found", "The requested resource was not found.", nil)
-	})
-	api.MethodNotAllowed(func(w http.ResponseWriter, r *http.Request) {
-		writeError(w, r, http.StatusMethodNotAllowed, "method_not_allowed", "The HTTP method is not allowed for this resource.", nil)
-	})
-	r.Mount(APIPrefix, api)
-
-	r.NotFound(func(w http.ResponseWriter, r *http.Request) {
-		writeError(w, r, http.StatusNotFound, "not_found", "The requested resource was not found.", nil)
-	})
-	r.MethodNotAllowed(func(w http.ResponseWriter, r *http.Request) {
-		writeError(w, r, http.StatusMethodNotAllowed, "method_not_allowed", "The HTTP method is not allowed for this resource.", nil)
-	})
+	api:=chi.NewRouter()
+	api.NotFound(func(w http.ResponseWriter,r *http.Request){writeError(w,r,http.StatusNotFound,"not_found","The requested resource was not found.",nil)})
+	api.MethodNotAllowed(func(w http.ResponseWriter,r *http.Request){writeError(w,r,http.StatusMethodNotAllowed,"method_not_allowed","The HTTP method is not allowed for this resource.",nil)})
+	if cfg.MountAuth!=nil{api.Route("/auth",cfg.MountAuth)}
+	r.Mount(APIPrefix,api)
+	r.NotFound(func(w http.ResponseWriter,r *http.Request){writeError(w,r,http.StatusNotFound,"not_found","The requested resource was not found.",nil)})
+	r.MethodNotAllowed(func(w http.ResponseWriter,r *http.Request){writeError(w,r,http.StatusMethodNotAllowed,"method_not_allowed","The HTTP method is not allowed for this resource.",nil)})
 	return r
 }
 
-func requestLogger(logger *slog.Logger) func(http.Handler) http.Handler {
-	return func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			wrapped := middleware.NewWrapResponseWriter(w, r.ProtoMajor)
-			started := time.Now()
-			next.ServeHTTP(wrapped, r)
-			logger.Info("http request completed",
-				"request_id", middleware.GetReqID(r.Context()),
-				"method", r.Method,
-				"path", r.URL.Path,
-				"status", wrapped.Status(),
-				"duration_ms", time.Since(started).Milliseconds(),
-			)
-		})
-	}
+func corsMiddleware(origins []string)func(http.Handler)http.Handler{
+	allowed:=make(map[string]struct{},len(origins))
+	for _,origin:=range origins{if origin != "*" { allowed[origin]=struct{}{} }}
+	return func(next http.Handler)http.Handler{return http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
+		if len(allowed)==0{next.ServeHTTP(w,r);return}
+		origin:=r.Header.Get("Origin")
+		if origin!=""{
+			if _,ok:=allowed[origin];!ok{
+				writeError(w,r,http.StatusForbidden,"csrf_failed","The request origin is not allowed.",nil);return
+			}
+			w.Header().Set("Access-Control-Allow-Origin",origin)
+			w.Header().Set("Access-Control-Allow-Credentials","true")
+			w.Header().Set("Access-Control-Allow-Methods","GET, POST, PUT, PATCH, DELETE, OPTIONS")
+			w.Header().Set("Access-Control-Allow-Headers","Content-Type, X-CSRF-Token")
+			w.Header().Set("Access-Control-Max-Age","600")
+			w.Header().Add("Vary","Origin")
+		}
+		if r.Method==http.MethodOptions&&r.Header.Get("Access-Control-Request-Method")!=""{
+			if origin==""{writeError(w,r,http.StatusForbidden,"csrf_failed","The request origin is not allowed.",nil);return}
+			method:=strings.ToUpper(strings.TrimSpace(r.Header.Get("Access-Control-Request-Method")))
+			switch method{case "GET","POST","PUT","PATCH","DELETE":default:writeError(w,r,http.StatusForbidden,"csrf_failed","The requested CORS method is not allowed.",nil);return}
+			for _,header:=range strings.Split(r.Header.Get("Access-Control-Request-Headers"),","){
+				switch strings.ToLower(strings.TrimSpace(header)){case "","content-type","x-csrf-token":default:writeError(w,r,http.StatusForbidden,"csrf_failed","The requested CORS header is not allowed.",nil);return}
+			}
+			w.WriteHeader(http.StatusNoContent);return
+		}
+		next.ServeHTTP(w,r)
+	})}
 }
 
-func recoverer(logger *slog.Logger) func(http.Handler) http.Handler {
-	return func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			defer func() {
-				if recovered := recover(); recovered != nil {
-					logger.Error("HTTP handler panic", "request_id", middleware.GetReqID(r.Context()), "panic", recovered)
-					writeError(w, r, http.StatusInternalServerError, "internal_error", "An unexpected error occurred.", nil)
-				}
-			}()
-			next.ServeHTTP(w, r)
-		})
-	}
+func requestLogger(logger *slog.Logger)func(http.Handler)http.Handler{
+	return func(next http.Handler)http.Handler{return http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
+		wrapped:=middleware.NewWrapResponseWriter(w,r.ProtoMajor);started:=time.Now();next.ServeHTTP(wrapped,r)
+		logger.Info("http request completed","request_id",middleware.GetReqID(r.Context()),"method",r.Method,"path",r.URL.Path,"status",wrapped.Status(),"duration_ms",time.Since(started).Milliseconds())
+	})}
+}
+func recoverer(logger *slog.Logger)func(http.Handler)http.Handler{
+	return func(next http.Handler)http.Handler{return http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
+		defer func(){if recovered:=recover();recovered!=nil{logger.Error("HTTP handler panic","request_id",middleware.GetReqID(r.Context()),"panic",recovered);writeError(w,r,http.StatusInternalServerError,"internal_error","An unexpected error occurred.",nil)}}()
+		next.ServeHTTP(w,r)
+	})}
 }
