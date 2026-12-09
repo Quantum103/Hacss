@@ -518,3 +518,84 @@ func TestOrganizerInvitationLifecycle(t *testing.T) {
 		t.Fatalf("invitation lifetime above 30 days must be rejected, got %d", invalidLifetime.Code)
 	}
 }
+
+
+func TestOrganizerInvitationConcurrentAcceptanceIsSingleUse(t *testing.T) {
+	f := newTestFixture(t)
+
+	organizationResponse := f.request(http.MethodPost, "/admin/organizations",
+		`{"name":"Concurrent Invitation Organization"}`, f.adminCookie, f.adminCSRF)
+	if organizationResponse.Code != http.StatusCreated {
+		t.Fatalf("create organization: %d %s", organizationResponse.Code, organizationResponse.Body.String())
+	}
+	organization := readData[administration.Organization](t, organizationResponse)
+
+	createdResponse := f.request(http.MethodPost, "/admin/organizer-invites",
+		`{"organizationId":"`+organization.ID+`","expiresInHours":24}`, f.adminCookie, f.adminCSRF)
+	if createdResponse.Code != http.StatusCreated {
+		t.Fatalf("create organizer invite: %d %s", createdResponse.Code, createdResponse.Body.String())
+	}
+	created := readData[administration.CreatedOrganizerInvite](t, createdResponse)
+
+	start := make(chan struct{})
+	responses := make(chan *httptest.ResponseRecorder, 2)
+	emails := []string{"concurrent-one@example.test", "concurrent-two@example.test"}
+	for _, email := range emails {
+		go func(email string) {
+			<-start
+			body := `{"inviteToken":"` + created.Token + `","fullName":"Concurrent Organizer","email":"` + email + `","password":"long-enough-password"}`
+			responses <- f.request(http.MethodPost, "/auth/organizer-invites/accept", body, "", "")
+		}(email)
+	}
+	close(start)
+
+	successes, rejected := 0, 0
+	for range 2 {
+		response := <-responses
+		switch response.Code {
+		case http.StatusCreated:
+			successes++
+		case http.StatusUnprocessableEntity:
+			if !strings.Contains(response.Body.String(), "invalid_invite") {
+				t.Fatalf("losing concurrent request must receive invalid_invite, got %d: %s", response.Code, response.Body.String())
+			}
+			rejected++
+		default:
+			t.Fatalf("unexpected concurrent acceptance status %d: %s", response.Code, response.Body.String())
+		}
+	}
+	if successes != 1 || rejected != 1 {
+		t.Fatalf("one-use invite must allow exactly one concurrent winner, got successes=%d rejected=%d", successes, rejected)
+	}
+
+	var createdUsers int
+	if err := f.pool.QueryRow(context.Background(),
+		"SELECT COUNT(*) FROM users WHERE email IN ($1,$2)", emails[0], emails[1],
+	).Scan(&createdUsers); err != nil {
+		t.Fatal(err)
+	}
+	if createdUsers != 1 {
+		t.Fatalf("concurrent acceptance must create exactly one organizer, got %d", createdUsers)
+	}
+
+	var acceptedByUserID string
+	var usedAt *time.Time
+	if err := f.pool.QueryRow(context.Background(),
+		"SELECT accepted_by_user_id::text,used_at FROM organizer_invites WHERE id=$1", created.Invite.ID,
+	).Scan(&acceptedByUserID, &usedAt); err != nil {
+		t.Fatal(err)
+	}
+	if acceptedByUserID == "" || usedAt == nil {
+		t.Fatal("winning registration must consume the invitation and record the accepted user")
+	}
+
+	var sessionCount int
+	if err := f.pool.QueryRow(context.Background(),
+		"SELECT COUNT(*) FROM sessions WHERE user_id=$1", acceptedByUserID,
+	).Scan(&sessionCount); err != nil {
+		t.Fatal(err)
+	}
+	if sessionCount != 1 {
+		t.Fatalf("winning organizer must receive exactly one session, got %d", sessionCount)
+	}
+}
