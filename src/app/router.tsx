@@ -1,0 +1,67 @@
+import { createBrowserRouter, Navigate, useLocation } from 'react-router-dom'
+import { Loading } from '../components/ui'
+import { Forbidden, Layout, NotFound, RequireRole, RouteFailure, Workspace } from './layout'
+import { boardPath, isLegacyBoardUrl } from './paths'
+
+export const router = createBrowserRouter([{
+  path: '/',
+  Component: Layout,
+  ErrorBoundary: RouteFailure,
+  HydrateFallback: () => <main className="container page-space"><Loading kind="hero" /></main>,
+  children: [
+    {
+      index: true,
+      lazy: async () => {
+        const { ActivityDrum } = await import('../features/home/ActivityDrum')
+        return {
+          Component: function HomeRoute() {
+            const { search, hash } = useLocation()
+            return isLegacyBoardUrl(search, hash)
+              ? <Navigate to={{ pathname: boardPath, search, hash }} replace />
+              : <ActivityDrum />
+          },
+        }
+      },
+    },
+    { path: boardPath, lazy: async () => ({ Component: (await import('../features/events/Board')).Board }) },
+    { path: 'events/:id', lazy: async () => ({ Component: (await import('../features/events/Detail')).EventDetails }) },
+    { path: 'login', lazy: async () => ({ Component: (await import('../features/auth/Auth')).Login }) },
+    { path: 'register', lazy: async () => ({ Component: (await import('../features/auth/Auth')).Register }) },
+    {
+      path: 'student', element: <RequireRole role="student" />, children: [{
+        element: <Workspace role="student" />, children: [
+          { index: true, lazy: async () => ({ Component: (await import('../features/student/Student')).StudentHome }) },
+          { path: 'registrations', lazy: async () => ({ Component: (await import('../features/student/Student')).StudentRegistrations }) },
+          { path: 'profile', lazy: async () => ({ Component: (await import('../features/student/Student')).StudentProfile }) },
+        ],
+      }],
+    },
+    {
+      path: 'curator', element: <RequireRole role="curator" />, children: [{
+        element: <Workspace role="curator" />, children: [
+          { index: true, lazy: async () => ({ Component: (await import('../features/analytics/Dashboards')).CuratorHome }) },
+          { path: 'students/:id', lazy: async () => ({ Component: (await import('../features/analytics/Dashboards')).CuratorStudent }) },
+        ],
+      }],
+    },
+    {
+      path: 'admin', element: <RequireRole role="admin" />, children: [{
+        element: <Workspace role="admin" />, children: [
+          { index: true, lazy: async () => ({ Component: (await import('../features/analytics/Dashboards')).AdminHome }) },
+          { path: 'groups', lazy: async () => ({ Component: (await import('../features/analytics/Dashboards')).AdminGroups }) },
+          { path: 'groups/:groupId', lazy: async () => ({ Component: (await import('../features/analytics/Dashboards')).AdminGroup }) },
+          { path: 'groups/:groupId/students/:studentId', lazy: async () => ({ Component: (await import('../features/analytics/Dashboards')).AdminStudent }) },
+          { path: 'events', lazy: async () => ({ Component: (await import('../features/admin/Events')).AdminEvents }) },
+          { path: 'events/new', lazy: async () => ({ Component: (await import('../features/admin/Events')).AdminEditor }) },
+          { path: 'events/:id/edit', lazy: async () => ({ Component: (await import('../features/admin/Events')).AdminEditor }) },
+          { path: 'events/:id/participants', lazy: async () => ({ Component: (await import('../features/admin/Participants')).EventParticipants }) },
+          { path: 'moderation', lazy: async () => ({ Component: (await import('../features/admin/Moderation')).ModerationQueue }) },
+          { path: 'moderation/:id', lazy: async () => ({ Component: (await import('../features/admin/Moderation')).ModerationDetail }) },
+          { path: 'ai', lazy: async () => ({ Component: (await import('../features/admin/AI')).AdminAI }) },
+        ],
+      }],
+    },
+    { path: '403', Component: Forbidden },
+    { path: '*', Component: NotFound },
+  ],
+}])

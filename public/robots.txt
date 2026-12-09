@@ -1,0 +1,6 @@
+User-agent: *
+Disallow: /admin
+Disallow: /curator
+Disallow: /student
+Disallow: /login
+Disallow: /register

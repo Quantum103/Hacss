@@ -1,0 +1,13 @@
+node_modules/
+dist/
+dist-integration/
+coverage/
+playwright-report/
+test-results/
+artifacts/
+*.tsbuildinfo
+*.local
+.env
+.env.*
+!.env.example
+docs/references/*.mp4

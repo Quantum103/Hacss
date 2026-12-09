@@ -1,0 +1,34 @@
+.back { display: inline-flex; min-height: 36px; align-items: center; margin-bottom: 8px; font-size: .9rem; font-weight: 610; }
+.eventsTable { min-width: 580px; }
+.eventsTable th :global(.muted) { display: block; margin-top: 3px; }
+.tableActions { display: flex; flex-wrap: wrap; gap: 5px 13px; }
+.tableActions a { min-height: 28px; display: inline-flex; align-items: center; }
+.check { display: inline-flex; min-height: 44px; align-items: center; gap: 7px; cursor: pointer; font-size: .9rem; }
+.check input { appearance: auto; accent-color: var(--brand); width: 18px; height: 18px; flex: none; }
+.check input[aria-disabled="true"] { opacity: .63; }
+.editorGrid { display: grid; grid-template-columns: minmax(0, 1.8fr) minmax(230px, 1fr); align-items: start; gap: 15px; }
+.editorPreview { display: grid; gap: 10px; }
+.editorPreview h2 { font-size: 1.35rem; }
+.previewPoster { aspect-ratio: 1.63; border-radius: 8px; }
+.fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
+.fieldset:disabled :is(input, select, textarea) { opacity: .72; }
+.eventDescription { white-space: pre-line; }
+.reviewList, .history, .reportList, .recommendations, .evidence { display: grid; gap: 9px; list-style: none; padding: 0; }
+.reviewList li { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 11px; }
+.reviewList h2 { font-size: 1.44rem; }
+.reviewCard { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr); gap: 16px; }
+.reviewPoster { min-height: 175px; border-radius: 8px; }
+.history li { display: grid; gap: 6px; }
+.participantActions { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; }
+.participantTable { min-width: 620px; }
+.reportSummary { display: grid; align-content: start; gap: 13px; background: var(--tint); }
+.reportSummary h2 { max-width: 35ch; }
+.evidence { grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr)); gap: 6px; }
+.evidence li { background: var(--surface-raised); padding: 10px; border-radius: 8px; display: grid; align-content: start; gap: 4px; }
+.evidence strong { font-variant-numeric: tabular-nums; color: var(--brand); font-size: 1.4rem; }
+.recommendations { list-style: decimal; padding-inline-start: 1.45rem; }
+.recommendations li { padding-block: 4px; }
+.recommendations p { margin-top: 5px; }
+.reportLimit summary { color: var(--brand); font-weight: 610; cursor: pointer; min-height: 44px; display: list-item; padding-block: 9px; }
+@media (max-width: 930px) { .editorGrid { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 640px) { .reviewCard { grid-template-columns: minmax(0, 1fr); } }
