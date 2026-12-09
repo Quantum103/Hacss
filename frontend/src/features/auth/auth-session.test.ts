@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { ApiError } from '@/shared/api/errors';
+import type { ApiRequestOptions } from '@/shared/api/client';
 import type { ApiSuccess } from '@/shared/api/types';
 import {
   authErrorMessage,
@@ -21,7 +22,7 @@ function createRequester(
   handler: (path: string, options?: Parameters<AuthRequester>[1]) => Promise<unknown>,
 ) {
   const calls: Array<{ path: string; options?: Parameters<AuthRequester>[1] }> = [];
-  const requester: AuthRequester = async <T>(path: string, options) => {
+  const requester: AuthRequester = async <T>(path: string, options?: ApiRequestOptions) => {
     calls.push({ path, options });
     return await handler(path, options) as ApiSuccess<T> | undefined;
   };
