@@ -1,5 +1,6 @@
 import { createBrowserRouter } from 'react-router';
 import { PublicLayout } from '@/app/layouts/public-layout';
+import { ProtectedRoute, GuestOnlyRoute } from '@/app/protected-route';
 import { AdminPage } from '@/features/admin/pages/admin-page';
 import { LoginPage } from '@/features/auth/pages/login-page';
 import { RegisterPage } from '@/features/auth/pages/register-page';
@@ -22,11 +23,25 @@ export const router = createBrowserRouter([
     ),
     children: [
       { index: true, element: <HomePage /> },
-      { path: 'login', element: <LoginPage /> },
-      { path: 'register', element: <RegisterPage /> },
-      { path: 'student', element: <StudentPage /> },
-      { path: 'organizer', element: <OrganizerPage /> },
-      { path: 'admin', element: <AdminPage /> },
+      {
+        element: <GuestOnlyRoute />,
+        children: [
+          { path: 'login', element: <LoginPage /> },
+          { path: 'register', element: <RegisterPage /> },
+        ],
+      },
+      {
+        element: <ProtectedRoute role="student" />,
+        children: [{ path: 'student', element: <StudentPage /> }],
+      },
+      {
+        element: <ProtectedRoute role="organizer" />,
+        children: [{ path: 'organizer', element: <OrganizerPage /> }],
+      },
+      {
+        element: <ProtectedRoute role="admin" />,
+        children: [{ path: 'admin', element: <AdminPage /> }],
+      },
     ],
   },
 ]);

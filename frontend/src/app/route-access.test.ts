@@ -1,0 +1,37 @@
+import { describe, expect, it } from 'vitest';
+import { getRoleHomePath, resolveProtectedRoute } from '@/app/route-access';
+
+describe('role landing pages', () => {
+  it.each([
+    ['student', '/student'],
+    ['organizer', '/organizer'],
+    ['admin', '/admin'],
+  ] as const)('maps %s to %s', (role, path) => {
+    expect(getRoleHomePath(role)).toBe(path);
+  });
+});
+
+describe('protected route decisions', () => {
+  it('waits for session initialization before rendering or redirecting', () => {
+    expect(resolveProtectedRoute(true, null, null, 'student')).toEqual({ kind: 'loading' });
+  });
+
+  it('shows a retryable error instead of treating a network failure as guest', () => {
+    expect(resolveProtectedRoute(false, 'Backend unavailable', null, 'student')).toEqual({ kind: 'error' });
+  });
+
+  it('redirects a guest to login', () => {
+    expect(resolveProtectedRoute(false, null, null, 'student')).toEqual({ kind: 'login' });
+  });
+
+  it('allows only the matching role', () => {
+    expect(resolveProtectedRoute(false, null, 'student', 'student')).toEqual({ kind: 'allow' });
+  });
+
+  it('sends an authenticated user to their own workspace when the role does not match', () => {
+    expect(resolveProtectedRoute(false, null, 'admin', 'student')).toEqual({
+      kind: 'redirect',
+      to: '/admin',
+    });
+  });
+});
