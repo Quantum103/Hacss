@@ -77,3 +77,39 @@ func TestRoleFoundationMigrationDefinesOrganizationsGroupsAndInvites(t *testing.
 		}
 	}
 }
+
+func TestEventAttendanceAndPrivateReviewsMigration(t *testing.T) {
+	upPath := filepath.Join("..", "..", "migrations", "000005_event_attendance_reviews.up.sql")
+	up, err := os.ReadFile(upPath)
+	if err != nil {
+		t.Fatalf("read event feedback migration: %v", err)
+	}
+	for _, required := range []string{
+		"ADD COLUMN attended boolean NOT NULL DEFAULT false",
+		"CREATE TABLE event_reviews",
+		"registration_id uuid NOT NULL REFERENCES registrations(id)",
+		"rating BETWEEN 1 AND 5",
+		"advantages text NOT NULL DEFAULT ''",
+		"disadvantages text NOT NULL DEFAULT ''",
+		"wishes text NOT NULL DEFAULT ''",
+		"event_reviews_registration_unique",
+	} {
+		if !strings.Contains(string(up), required) {
+			t.Errorf("event feedback migration is missing %q", required)
+		}
+	}
+
+	downPath := filepath.Join("..", "..", "migrations", "000005_event_attendance_reviews.down.sql")
+	down, err := os.ReadFile(downPath)
+	if err != nil {
+		t.Fatalf("read event feedback down migration: %v", err)
+	}
+	for _, required := range []string{
+		"DROP TABLE IF EXISTS event_reviews",
+		"DROP COLUMN IF EXISTS attended",
+	} {
+		if !strings.Contains(string(down), required) {
+			t.Errorf("event feedback down migration is missing %q", required)
+		}
+	}
+}
