@@ -68,6 +68,8 @@ export function authErrorMessage(error: unknown): string {
       return 'Неверный email/ФИО куратора или пароль.';
     case 'email_already_exists':
       return 'Аккаунт с таким email уже существует.';
+    case 'invalid_group':
+      return 'Группа не найдена или за ней не закреплён куратор. Проверьте номер группы.';
     case 'validation_error':
       return 'Проверьте правильность заполнения полей.';
     case 'unauthorized':
