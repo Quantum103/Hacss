@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { CheckCircle2, Clock3, MapPin, XCircle, CalendarDays, History, ShieldCheck } from 'lucide-react';
 import { ApiError } from '@/shared/api/errors';
-import { useAuth } from '@/app/providers/auth-provider';
+import { useOptionalAuth } from '@/app/providers/auth-provider';
 import type { CampusEvent, EventCategory, EventStatus, ModerationLog } from '@/shared/types/common';
 import {
   approveAdminEvent,
@@ -44,7 +44,8 @@ function errorMessage(error: unknown): string {
 }
 
 export function AdminPage() {
-  const { csrfToken } = useAuth();
+  const auth = useOptionalAuth();
+  const csrfToken = auth?.csrfToken ?? null;
   const [events, setEvents] = useState<CampusEvent[]>([]);
   const [status, setStatus] = useState<EventStatus | ''>('pending');
   const [category, setCategory] = useState<EventCategory | ''>('');

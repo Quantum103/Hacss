@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { CalendarPlus, Edit3, Send, MapPin, CalendarDays, RefreshCw } from 'lucide-react';
 import { ApiError } from '@/shared/api/errors';
-import { useAuth } from '@/app/providers/auth-provider';
+import { useOptionalAuth } from '@/app/providers/auth-provider';
 import type { CampusEvent, EventCategory, EventInput, EventStatus } from '@/shared/types/common';
 import { EventForm } from '@/features/organizer/components/event-form';
 import {
@@ -51,7 +51,8 @@ function errorMessage(error: unknown): string {
 }
 
 export function OrganizerPage() {
-  const { csrfToken } = useAuth();
+  const auth = useOptionalAuth();
+  const csrfToken = auth?.csrfToken ?? null;
   const [events, setEvents] = useState<CampusEvent[]>([]);
   const [status, setStatus] = useState<EventStatus | ''>('');
   const [loading, setLoading] = useState(true);
