@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Download, Users } from 'lucide-react';
 import { ApiError } from '@/shared/api/errors';
 import type { CampusEvent, RegistrationParticipant, RegistrationStatus } from '@/shared/types/common';
@@ -85,6 +85,7 @@ export function ParticipantsDialog({
   const [downloading, setDownloading] = useState(false);
   const [downloadError, setDownloadError] = useState<string | null>(null);
   const [downloadNotice, setDownloadNotice] = useState<string | null>(null);
+  const downloadInProgress = useRef(false);
   const eventID = event?.id;
 
   useEffect(() => {
@@ -120,7 +121,8 @@ export function ParticipantsDialog({
   };
 
   const downloadCsv = async () => {
-    if (!event || downloading) return;
+    if (!event || downloadInProgress.current) return;
+    downloadInProgress.current = true;
     setDownloading(true);
     setDownloadError(null);
     setDownloadNotice(null);
@@ -130,6 +132,7 @@ export function ParticipantsDialog({
     } catch (requestError) {
       setDownloadError(errorMessage(requestError));
     } finally {
+      downloadInProgress.current = false;
       setDownloading(false);
     }
   };

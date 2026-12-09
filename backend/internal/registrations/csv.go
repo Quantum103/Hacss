@@ -53,7 +53,7 @@ func writeCSV(w io.Writer, rows []CSVRecord) error {
 
 func protectFormula(value string) string {
 	trimmed := strings.TrimLeftFunc(value, func(r rune) bool {
-		return unicode.IsSpace(r) || unicode.IsControl(r)
+		return unicode.IsSpace(r) || unicode.IsControl(r) || unicode.Is(unicode.Cf, r)
 	})
 	if trimmed == "" {
 		return value

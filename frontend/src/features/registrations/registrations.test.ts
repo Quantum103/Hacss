@@ -180,10 +180,12 @@ describe('organizer and admin participant API', () => {
   });
 
   it.each([
-    ['organizer', '/api/v1/organizer/events/event-1/registrations/export.csv?status=active'],
-    ['admin', '/api/v1/admin/events/event-1/registrations/export.csv?status=active'],
-  ] as const)('requests CSV export for %s without using the JSON API response parser', async (scope, expectedPath) => {
-    const csvFetch = vi.fn().mockResolvedValue(new Response('sep=;\\r\\n', {
+    ['organizer', 'active', '/api/v1/organizer/events/event-1/registrations/export.csv?status=active'],
+    ['organizer', 'cancelled', '/api/v1/organizer/events/event-1/registrations/export.csv?status=cancelled'],
+    ['admin', 'active', '/api/v1/admin/events/event-1/registrations/export.csv?status=active'],
+    ['admin', 'cancelled', '/api/v1/admin/events/event-1/registrations/export.csv?status=cancelled'],
+  ] as const)('requests %s CSV export with status=%s', async (scope, status, expectedPath) => {
+    const csvFetch = vi.fn().mockResolvedValue(new Response('\uFEFFsep=;\r\nstudent_name;student_group\r\n', {
       status: 200,
       headers: {
         'Content-Type': 'text/csv; charset=utf-8',
@@ -211,7 +213,7 @@ describe('organizer and admin participant API', () => {
       setTimeout: (callback: () => void) => { callback(); return 1; },
     });
 
-    await expect(downloadEventParticipantsCsv(scope, 'event-1', 'active')).resolves.toBe('participants.csv');
+    await expect(downloadEventParticipantsCsv(scope, 'event-1', status)).resolves.toBe('participants.csv');
     expect(csvFetch.mock.calls[0]?.[0]).toBe(expectedPath);
     const init = csvFetch.mock.calls[0]?.[1] as RequestInit;
     expect(init.credentials).toBe('include');
