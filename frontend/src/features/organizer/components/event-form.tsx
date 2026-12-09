@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { CalendarClock, Save, Send } from 'lucide-react';
+import { CalendarClock, Save } from 'lucide-react';
 import type { CampusEvent, EventCategory, EventInput } from '@/shared/types/common';
 import { Button } from '@/shared/ui/button';
 import { Input } from '@/shared/ui/input';
