@@ -34,7 +34,7 @@ export function validateRegistration(
     errors.fullName = 'Введите ФИО длиной от 1 до 120 символов.';
   }
   if (characterCount(group) < 1 || characterCount(group) > 120) {
-    errors.group = 'Выберите куратора из списка.';
+    errors.group = 'Введите номер группы, указанный администратором.';
   }
   if (!isValidEmail(email)) {
     errors.email = 'Введите корректный email.';
