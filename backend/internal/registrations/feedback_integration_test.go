@@ -17,6 +17,8 @@ import (
 	"github.com/Quantum103/Hacss/backend/internal/registrations"
 )
 
+const feedbackTestOrigin = "https://campus.example.test"
+
 func TestStudentAttendanceAndPrivateEventReviewWorkflow(t *testing.T) {
 	f := newRegistrationFixture(t)
 	service := newRegistrationService(t, f.pool)
@@ -107,7 +109,7 @@ func TestStudentAttendanceAndPrivateEventReviewWorkflow(t *testing.T) {
 		t.Fatal(err)
 	}
 	security := config.SecurityConfig{
-		AllowedOrigins:    []string{testOrigin},
+		AllowedOrigins:    []string{feedbackTestOrigin},
 		SessionCookieName: "campus_session",
 	}
 	authHandler := auth.NewHandler(authService, security)
@@ -143,7 +145,7 @@ func TestStudentAttendanceAndPrivateEventReviewWorkflow(t *testing.T) {
 		}
 		if csrf != "" {
 			req.Header.Set("X-CSRF-Token", csrf)
-			req.Header.Set("Origin", testOrigin)
+			req.Header.Set("Origin", feedbackTestOrigin)
 		}
 		recorder := httptest.NewRecorder()
 		router.ServeHTTP(recorder, req)
