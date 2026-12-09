@@ -125,7 +125,7 @@ export function OrganizerPage() {
     } catch (requestError) {
       const message = errorMessage(requestError);
       setFormError(message);
-      throw new Error(message);
+      throw new Error(message, { cause: requestError });
     } finally {
       setFormLoading(false);
     }
