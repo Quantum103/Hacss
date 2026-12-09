@@ -116,9 +116,9 @@ export function StudentPage() {
         <Badge variant="secondary" className="mb-3">Личный кабинет студента</Badge>
         <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
           <div>
-            <h1 className="text-3xl font-semibold tracking-tight sm:text-4xl">Мои регистрации</h1>
+            <h1 className="text-3xl font-semibold tracking-tight sm:text-4xl">Твоя активность — в одном месте</h1>
             <p className="mt-2 max-w-2xl text-sm leading-6 text-muted-foreground">
-              Здесь собраны активные записи на мероприятия и история отмен.
+              Мои регистрации: активные записи на мероприятия и история отмен.
             </p>
           </div>
           <div className="flex items-center gap-2 text-sm text-muted-foreground">

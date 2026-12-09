@@ -82,7 +82,7 @@ export async function downloadCsv(path: string, signal?: AbortSignal): Promise<s
     anchor.click();
   } finally {
     anchor.remove();
-    window.setTimeout(() => URL.revokeObjectURL(objectUrl), 0);
+    setTimeout(() => URL.revokeObjectURL(objectUrl), 0);
   }
   return filename;
 }
