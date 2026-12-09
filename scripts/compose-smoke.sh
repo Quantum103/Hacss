@@ -117,9 +117,8 @@ curl --fail --silent --show-error "$BASE_URL/api/v1/events?q=CAMPUS%20Docker%20I
   | jq -e --arg event "$EVENT_ID" '.data | any(.id == $event)' >/dev/null || fail 'public search/filter/pagination did not return the approved event'
 
 echo 'Registering the student and checking participant scopes...'
-curl --fail --silent --show-error --cookie "$STUDENT_COOKIE" -H "Origin: $ORIGIN" -H "X-CSRF-Token: invalid-csrf-token" \
-  -X POST "$BASE_URL/api/v1/events/$EVENT_ID/registrations" -o "$TMP_DIR/bad-csrf.json" -w '%{http_code}' > "$TMP_DIR/bad-csrf.status"
-[[ "$(cat "$TMP_DIR/bad-csrf.status")" == '403' ]] || fail 'invalid CSRF token was not rejected'
+expect_status 403 "$TMP_DIR/bad-csrf.json" --cookie "$STUDENT_COOKIE" -H "Origin: $ORIGIN" -H "X-CSRF-Token: invalid-csrf-token" \
+  -X POST "$BASE_URL/api/v1/events/$EVENT_ID/registrations"
 curl --fail --silent --show-error --cookie "$STUDENT_COOKIE" -H "Origin: $ORIGIN" -H "X-CSRF-Token: $STUDENT_CSRF" \
   -X POST "$BASE_URL/api/v1/events/$EVENT_ID/registrations" > "$TMP_DIR/registration.json" || fail 'student event registration failed'
 [[ "$(jq -r '.data.status' "$TMP_DIR/registration.json")" == 'active' ]] || fail 'new registration is not active'
