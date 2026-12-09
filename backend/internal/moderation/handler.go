@@ -86,9 +86,7 @@ func (h *Handler) approve(w http.ResponseWriter, r *http.Request) {
 		events.WriteError(w, r, events.NewAPIError(http.StatusUnauthorized, "unauthorized", "Authentication is required.", nil))
 		return
 	}
-	var body struct {
-		Comment string `json:"comment"`
-	}
+	var body ApproveRequest
 	if r.ContentLength != 0 {
 		if err := decodeOptionalJSON(w, r, &body); err != nil {
 			events.WriteError(w, r, err)
@@ -114,9 +112,7 @@ func (h *Handler) reject(w http.ResponseWriter, r *http.Request) {
 		events.WriteError(w, r, events.NewAPIError(http.StatusUnauthorized, "unauthorized", "Authentication is required.", nil))
 		return
 	}
-	var body struct {
-		Reason string `json:"reason"`
-	}
+	var body RejectRequest
 	if err := events.DecodeJSON(w, r, &body); err != nil {
 		events.WriteError(w, r, err)
 		return
