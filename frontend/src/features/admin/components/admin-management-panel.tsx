@@ -38,7 +38,6 @@ import { ErrorState } from '@/shared/ui/error-state';
 import { Input } from '@/shared/ui/input';
 import { LoadingState } from '@/shared/ui/loading-state';
 
-const inputClassName = 'h-10 w-full rounded-xl border border-input bg-background px-3 text-sm shadow-sm outline-none transition focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50';
 const selectClassName = 'h-10 w-full min-w-0 rounded-xl border border-input bg-background px-3 text-sm shadow-sm outline-none transition focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50';
 const csrfMessage = 'CSRF-токен отсутствует. Обновите страницу и войдите снова.';
 
