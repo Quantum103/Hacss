@@ -45,8 +45,15 @@ describe('CAMPUS pages', () => {
     expect(html).toContain('Уже есть аккаунт?');
   });
 
+  it('renders the student profile and registration workspace', () => {
+    const html = renderPage(createElement(StudentPage));
+
+    expect(html).toContain('Личный кабинет');
+    expect(html).toContain('Мои данные');
+    expect(html).toContain('Мои регистрации');
+  });
+
   it.each([
-    [StudentPage, 'Твоя активность — в одном месте'],
     [OrganizerPage, 'Панель координатора'],
     [AdminPage, 'Порядок в афише начинается здесь'],
   ])('renders the %s workspace', (Page, heading) => {
