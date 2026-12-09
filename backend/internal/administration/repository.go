@@ -278,7 +278,8 @@ func (r *PostgresRepository) ListCurators(ctx context.Context, actorID string) (
 		return nil, err
 	}
 	rows, err := r.pool.Query(ctx,
-		"SELECT u.id::text,u.full_name,COUNT(DISTINCT s.id)::int,u.created_at "+
+		"SELECT u.id::text,u.full_name,CASE WHEN u.email LIKE '%@campus.invalid' THEN '' ELSE u.email END,"+
+			"COUNT(DISTINCT s.id)::int,u.created_at "+
 			"FROM users u "+
 			"LEFT JOIN curator_group_assignments a ON a.curator_id=u.id "+
 			"LEFT JOIN users s ON s.student_group_id=a.student_group_id AND s.role='student' "+
@@ -290,7 +291,7 @@ func (r *PostgresRepository) ListCurators(ctx context.Context, actorID string) (
 	items := make([]Curator, 0)
 	for rows.Next() {
 		var item Curator
-		if err := rows.Scan(&item.ID, &item.FullName, &item.StudentCount, &item.CreatedAt); err != nil {
+		if err := rows.Scan(&item.ID, &item.FullName, &item.Email, &item.StudentCount, &item.CreatedAt); err != nil {
 			return nil, fmt.Errorf("scan curator: %w", err)
 		}
 		items = append(items, item)

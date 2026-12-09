@@ -28,7 +28,7 @@ func NewPostgresRepository(pool *pgxpool.Pool) (*PostgresRepository, error) {
 // GetDashboard always scopes the query by the authenticated curator ID.
 // The caller cannot select a different curator or supply arbitrary group IDs.
 func (r *PostgresRepository) GetDashboard(ctx context.Context, curatorID string) (Dashboard, error) {
-	const query = "SELECT c.id::text,c.full_name,''::text,c.created_at," +
+	const query = "SELECT c.id::text,c.full_name,CASE WHEN c.email LIKE '%@campus.invalid' THEN '' ELSE c.email END,c.created_at," +
 		"g.id::text,g.name,s.id::text,s.full_name,s.created_at " +
 		"FROM users c " +
 		"LEFT JOIN curator_group_assignments a ON a.curator_id=c.id " +

@@ -28,6 +28,7 @@ type StudentGroup struct {
 type Curator struct {
 	ID           string    `json:"id"`
 	FullName     string    `json:"fullName"`
+	Email        string    `json:"email"`
 	StudentCount int       `json:"studentCount"`
 	CreatedAt    time.Time `json:"createdAt"`
 }
