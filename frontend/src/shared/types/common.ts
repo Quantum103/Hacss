@@ -62,7 +62,7 @@ export type Registration = {
 
 export type RegisteredEventSummary = Pick<
   CampusEvent,
-  'id' | 'title' | 'category' | 'location' | 'startsAt' | 'endsAt' | 'status'
+  'id' | 'title' | 'location' | 'startsAt' | 'endsAt' | 'status'
 >;
 
 export type StudentRegistration = Registration & {

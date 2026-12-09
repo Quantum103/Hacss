@@ -29,10 +29,14 @@ describe('protected route decisions', () => {
     expect(resolveProtectedRoute(false, null, 'student', 'student')).toEqual({ kind: 'allow' });
   });
 
-  it('sends an authenticated user to their own workspace when the role does not match', () => {
-    expect(resolveProtectedRoute(false, null, 'admin', 'student')).toEqual({
+  it.each([
+    ['organizer', '/organizer'],
+    ['curator', '/curator'],
+    ['admin', '/admin'],
+  ] as const)('denies the student workspace to %s users', (role, homePath) => {
+    expect(resolveProtectedRoute(false, null, role, 'student')).toEqual({
       kind: 'redirect',
-      to: '/admin',
+      to: homePath,
     });
   });
 });

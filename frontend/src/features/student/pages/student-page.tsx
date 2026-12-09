@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
+import { Link } from 'react-router';
 import { CalendarDays, MapPin, TicketCheck } from 'lucide-react';
 import { ApiError } from '@/shared/api/errors';
-import type { EventCategory, RegistrationStatus, StudentRegistration } from '@/shared/types/common';
+import type { RegistrationStatus, StudentRegistration } from '@/shared/types/common';
 import { cancelMyEventRegistration, listMyRegistrations } from '@/features/registrations/api';
 import { formatEventDate, formatEventRange } from '@/features/events/date-utils';
 import { Badge } from '@/shared/ui/badge';
@@ -13,17 +14,29 @@ import { ErrorState } from '@/shared/ui/error-state';
 import { Skeleton } from '@/shared/ui/skeleton';
 import { useOptionalAuth } from '@/app/providers/auth-provider';
 
-const categoryLabels: Record<EventCategory, string> = {
-  educational: 'Учебные',
-  sports: 'Спортивные',
-  cultural: 'Культурные',
-  career: 'Карьерные',
-};
-
 const statusLabels: Record<RegistrationStatus, string> = {
   active: 'Активна',
   cancelled: 'Отменена',
 };
+
+export function getRegistrationEmptyState(status: RegistrationStatus | ''): { title: string; description: string } {
+  if (status === 'active') {
+    return {
+      title: 'Активных регистраций пока нет',
+      description: 'Откройте афишу и выберите мероприятие, в котором хотите принять участие.',
+    };
+  }
+  if (status === 'cancelled') {
+    return {
+      title: 'История отмен пуста',
+      description: 'Здесь появятся записи после регистрации на мероприятия.',
+    };
+  }
+  return {
+    title: 'Регистраций пока нет',
+    description: 'Здесь появятся записи после регистрации на мероприятия.',
+  };
+}
 
 function errorMessage(error: unknown): string {
   if (error instanceof ApiError) {
@@ -114,20 +127,58 @@ export function StudentPage() {
     <section className="container py-8 sm:py-12">
       <div className="mx-auto max-w-5xl">
         <Badge variant="secondary" className="mb-3">Личный кабинет студента</Badge>
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
           <div>
-            <h1 className="text-3xl font-semibold tracking-tight sm:text-4xl">Твоя активность — в одном месте</h1>
+            <h1 className="text-3xl font-semibold tracking-tight sm:text-4xl">Личный кабинет</h1>
             <p className="mt-2 max-w-2xl text-sm leading-6 text-muted-foreground">
-              Мои регистрации: активные записи на мероприятия и история отмен.
+              Ваш профиль и регистрации на мероприятия.
             </p>
           </div>
-          <div className="flex items-center gap-2 text-sm text-muted-foreground">
-            <TicketCheck className="size-4 text-primary" aria-hidden="true" />
-            {auth?.user?.fullName ?? 'Студент'}
-          </div>
+          <Button asChild>
+            <Link to="/">Открыть афишу мероприятий</Link>
+          </Button>
         </div>
 
-        <div className="mt-7 flex flex-col gap-3 rounded-2xl border border-border/70 bg-card p-4 sm:flex-row sm:items-center sm:justify-between">
+        <Card className="mt-6 border-border/70">
+          <CardContent className="p-5">
+            <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+              <div>
+                <h2 className="text-lg font-semibold">Мои данные</h2>
+                <p className="mt-1 text-sm text-muted-foreground">Информация из вашей учётной записи.</p>
+              </div>
+              <Badge variant="secondary" className="w-fit">Студент</Badge>
+            </div>
+            {auth?.user ? (
+              <dl className="mt-5 grid gap-4 sm:grid-cols-2">
+                <div>
+                  <dt className="text-xs font-medium text-muted-foreground">ФИО</dt>
+                  <dd className="mt-1 break-words text-sm font-medium">{auth.user.fullName}</dd>
+                </div>
+                <div>
+                  <dt className="text-xs font-medium text-muted-foreground">Электронная почта</dt>
+                  <dd className="mt-1 break-all text-sm font-medium">{auth.user.email}</dd>
+                </div>
+                <div>
+                  <dt className="text-xs font-medium text-muted-foreground">Учебная группа</dt>
+                  <dd className="mt-1 text-sm font-medium">{auth.user.group ?? 'Не указана'}</dd>
+                </div>
+                <div>
+                  <dt className="text-xs font-medium text-muted-foreground">В системе с</dt>
+                  <dd className="mt-1 text-sm font-medium">{formatEventDate(auth.user.createdAt)}</dd>
+                </div>
+              </dl>
+            ) : (
+              <p className="mt-4 text-sm text-muted-foreground">Данные профиля пока недоступны.</p>
+            )}
+          </CardContent>
+        </Card>
+
+        <div className="mt-8 border-t border-border/70 pt-6">
+          <h2 className="text-xl font-semibold">Мои регистрации</h2>
+          <p className="mt-1 text-sm text-muted-foreground">Активные записи и история отмен.</p>
+        </div>
+
+        <div className="mt-4 flex flex-col gap-3 rounded-2xl border border-border/70 bg-card p-4 sm:flex-row sm:items-center sm:justify-between">
           <label className="flex items-center gap-3 text-sm">
             <span className="font-medium">Показать</span>
             <select
@@ -156,10 +207,8 @@ export function StudentPage() {
               <RegistrationSkeleton />
             ) : registrations.length === 0 ? (
               <EmptyState
-                title={status === 'active' ? 'Активных регистраций пока нет' : status === 'cancelled' ? 'История отмен пуста' : 'Регистраций пока нет'}
-                description={status === 'active'
-                  ? 'Откройте афишу и выберите мероприятие, в котором хотите принять участие.'
-                  : 'Здесь появятся записи после регистрации на мероприятия.'}
+                title={getRegistrationEmptyState(status).title}
+                description={getRegistrationEmptyState(status).description}
               />
             ) : (
               <div className="space-y-3">
@@ -171,7 +220,6 @@ export function StudentPage() {
                           <Badge variant={registration.status === 'active' ? 'default' : 'secondary'}>
                             {statusLabels[registration.status]}
                           </Badge>
-                          <span className="text-xs text-muted-foreground">{categoryLabels[registration.event.category]}</span>
                         </div>
                         <h2 className="mt-3 text-lg font-semibold">{registration.event.title}</h2>
                         <div className="mt-2 flex flex-col gap-1.5 text-sm text-muted-foreground sm:flex-row sm:flex-wrap sm:gap-4">

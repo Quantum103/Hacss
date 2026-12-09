@@ -20,6 +20,11 @@ const categoryNames: Record<EventCategory, string> = {
   career: 'Карьерные',
 };
 
+export function isRegistrationTimeOpen(startsAt: string, now = Date.now()): boolean {
+  const startTime = Date.parse(startsAt);
+  return Number.isFinite(startTime) && startTime > now;
+}
+
 function registrationErrorMessage(error: unknown): string {
   if (error instanceof ApiError) {
     switch (error.code) {
@@ -125,6 +130,7 @@ export function EventDetailPage() {
   };
 
   const hasActiveRegistration = registration?.status === 'active';
+  const registrationTimeOpen = event ? isRegistrationTimeOpen(event.startsAt) : false;
 
   return (
     <section className="container py-8 sm:py-12">
@@ -184,16 +190,27 @@ export function EventDetailPage() {
                       <span className="flex items-center gap-2 text-sm text-muted-foreground" role="status">
                         <LoaderCircle className="size-4 animate-spin" aria-hidden="true" /> Проверяем регистрацию…
                       </span>
+                    ) : registrationError ? (
+                      <Badge variant="secondary">Статус регистрации не проверен</Badge>
                     ) : hasActiveRegistration ? (
                       <Badge className="gap-1.5 px-3 py-1.5"><CheckCircle2 className="size-4" aria-hidden="true" /> Вы зарегистрированы</Badge>
+                    ) : !registrationTimeOpen ? (
+                      <Badge variant="secondary">Регистрация закрыта</Badge>
                     ) : (
                       <Button onClick={() => void handleRegister()} disabled={registering || !auth.csrfToken || registrationLoading} className="sm:min-w-48">
                         {registering ? 'Регистрируем…' : registration?.status === 'cancelled' ? 'Записаться снова' : 'Зарегистрироваться'}
                       </Button>
                     )}
                   </div>
-                  {registration?.status === 'cancelled' && !hasActiveRegistration && (
-                    <p className="text-xs text-muted-foreground">Предыдущая регистрация была отменена. Вы можете создать новую, пока регистрация открыта.</p>
+                  {!registrationError && !registrationLoading && !hasActiveRegistration && (
+                    <p className="text-xs text-muted-foreground">
+                      {registrationTimeOpen
+                        ? 'Регистрация открыта до начала мероприятия. Наличие свободных мест проверяется сервером при записи.'
+                        : 'Регистрация закрыта: время начала мероприятия уже прошло.'}
+                    </p>
+                  )}
+                  {registration?.status === 'cancelled' && !hasActiveRegistration && registrationTimeOpen && (
+                    <p className="text-xs text-muted-foreground">Предыдущая регистрация была отменена. Вы можете создать новую регистрацию.</p>
                   )}
                   {!auth.csrfToken && !registrationLoading && (
                     <p className="text-sm text-muted-foreground">Сессия ещё не готова для защищённых действий. Обновите проверку входа.</p>

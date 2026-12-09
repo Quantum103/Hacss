@@ -7,6 +7,7 @@ import { EventSkeletonGrid } from '@/features/events/components/event-skeleton';
 import { HomePage } from '@/features/events/pages/home-page';
 import { getLocalDateRange } from '@/features/events/date-utils';
 import { buildEventQuery, getPublicEvent, listPublicEvents } from '@/features/events/api';
+import { isRegistrationTimeOpen } from '@/features/events/pages/event-detail-page';
 import { EmptyState } from '@/shared/ui/empty-state';
 import type { CampusEvent } from '@/shared/types/common';
 
@@ -62,6 +63,22 @@ describe('public event presentation', () => {
     expect(html).toContain('Сегодня');
     expect(html).toContain('На этой неделе');
     expect(html).toContain('Все категории');
+  });
+});
+
+describe('student event registration availability', () => {
+  it('keeps time-based registration open before event start', () => {
+    expect(isRegistrationTimeOpen('2026-12-15T07:00:00Z', Date.parse('2026-12-09T10:00:00Z'))).toBe(true);
+  });
+
+  it('closes time-based registration at and after event start', () => {
+    const start = Date.parse('2026-12-15T07:00:00Z');
+    expect(isRegistrationTimeOpen('2026-12-15T07:00:00Z', start)).toBe(false);
+    expect(isRegistrationTimeOpen('2026-12-15T07:00:00Z', start + 1)).toBe(false);
+  });
+
+  it('treats invalid event start timestamps as unavailable', () => {
+    expect(isRegistrationTimeOpen('not-a-date', Date.now())).toBe(false);
   });
 });
 
