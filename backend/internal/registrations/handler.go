@@ -136,7 +136,7 @@ func (h *Handler) listMine(w http.ResponseWriter, r *http.Request) {
 		data = append(data, toMyRegistrationDTO(item))
 	}
 	events.WriteJSON(w, http.StatusOK, map[string]any{
-		"data": data,
+		"data":       data,
 		"pagination": paginationFor(filter, total),
 	})
 }
@@ -175,7 +175,7 @@ func (h *Handler) listParticipants(w http.ResponseWriter, r *http.Request, scope
 		data = append(data, toParticipantDTO(item))
 	}
 	events.WriteJSON(w, http.StatusOK, map[string]any{
-		"data": data,
+		"data":       data,
 		"pagination": paginationFor(filter, total),
 	})
 }

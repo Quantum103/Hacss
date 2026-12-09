@@ -11,11 +11,11 @@ import (
 func TestWriteCSVUsesExcelCompatibleFormatAndEscapesValues(t *testing.T) {
 	group := "ИС;21"
 	rows := []CSVRecord{{
-		StudentName: `=HYPERLINK("https://bad.example";"click")`,
+		StudentName:  `=HYPERLINK("https://bad.example";"click")`,
 		StudentGroup: &group,
 		StudentEmail: "student@example.test",
-		EventTitle: "Кампус\nФорум",
-		Status: StatusActive,
+		EventTitle:   "Кампус\nФорум",
+		Status:       StatusActive,
 		RegisteredAt: time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC),
 	}}
 	var output bytes.Buffer

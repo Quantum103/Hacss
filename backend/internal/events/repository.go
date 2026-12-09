@@ -69,7 +69,7 @@ func (r *PostgresRepository) List(ctx context.Context, scope Scope, ownerID stri
 	}
 
 	orderColumn := map[string]string{
-		"startsAt": "starts_at",
+		"startsAt":  "starts_at",
 		"createdAt": "created_at",
 		"updatedAt": "updated_at",
 	}[filter.Sort]
@@ -92,9 +92,13 @@ func (r *PostgresRepository) List(ctx context.Context, scope Scope, ownerID stri
 	}
 
 	page := filter.Page
-	if page < 1 { page = 1 }
+	if page < 1 {
+		page = 1
+	}
 	pageSize := filter.PageSize
-	if pageSize < 1 { pageSize = 20 }
+	if pageSize < 1 {
+		pageSize = 20
+	}
 	offset := int64(page-1) * int64(pageSize)
 	limitPlaceholder := add(pageSize)
 	offsetPlaceholder := add(offset)
@@ -200,13 +204,27 @@ func (r *PostgresRepository) Update(ctx context.Context, ownerID, eventID string
 	}
 
 	next := current
-	if patch.Title != nil { next.Title = *patch.Title }
-	if patch.Description != nil { next.Description = *patch.Description }
-	if patch.Category != nil { next.Category = *patch.Category }
-	if patch.Location != nil { next.Location = *patch.Location }
-	if patch.StartsAt != nil { next.StartsAt = *patch.StartsAt }
-	if patch.EndsAt != nil { next.EndsAt = *patch.EndsAt }
-	if patch.CapacitySet { next.Capacity = patch.Capacity }
+	if patch.Title != nil {
+		next.Title = *patch.Title
+	}
+	if patch.Description != nil {
+		next.Description = *patch.Description
+	}
+	if patch.Category != nil {
+		next.Category = *patch.Category
+	}
+	if patch.Location != nil {
+		next.Location = *patch.Location
+	}
+	if patch.StartsAt != nil {
+		next.StartsAt = *patch.StartsAt
+	}
+	if patch.EndsAt != nil {
+		next.EndsAt = *patch.EndsAt
+	}
+	if patch.CapacitySet {
+		next.Capacity = patch.Capacity
+	}
 
 	var dbNow time.Time
 	if err := tx.QueryRow(ctx, "SELECT clock_timestamp()").Scan(&dbNow); err != nil {
@@ -329,7 +347,9 @@ func insertModerationLog(ctx context.Context, tx pgx.Tx, eventID, actorID, actor
 }
 
 func sameCapacity(left, right *int) bool {
-	if left == nil || right == nil { return left == nil && right == nil }
+	if left == nil || right == nil {
+		return left == nil && right == nil
+	}
 	return *left == *right
 }
 

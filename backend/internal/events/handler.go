@@ -307,7 +307,7 @@ func writePage(w http.ResponseWriter, status int, result []Event, filter Filter,
 		totalPages = (total + filter.PageSize - 1) / filter.PageSize
 	}
 	WriteJSON(w, status, map[string]any{
-		"data": result,
+		"data":       result,
 		"pagination": Pagination{Page: filter.Page, PageSize: filter.PageSize, TotalItems: total, TotalPages: totalPages},
 	})
 }

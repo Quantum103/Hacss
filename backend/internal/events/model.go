@@ -1,8 +1,8 @@
 package events
 
 import (
-	"errors"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"regexp"
@@ -59,20 +59,20 @@ type Pagination struct {
 }
 
 type EventPage struct {
-	Data       []Event   `json:"data"`
+	Data       []Event    `json:"data"`
 	Pagination Pagination `json:"pagination"`
 }
 
 type Filter struct {
-	Page       int
-	PageSize   int
-	Query      string
-	Category   string
-	DateFrom   *time.Time
-	DateTo     *time.Time
-	Status     string
-	Sort       string
-	Order      string
+	Page     int
+	PageSize int
+	Query    string
+	Category string
+	DateFrom *time.Time
+	DateTo   *time.Time
+	Status   string
+	Sort     string
+	Order    string
 }
 
 type CreateInput struct {
@@ -129,8 +129,8 @@ func WriteError(w http.ResponseWriter, r *http.Request, err error) {
 	var apiErr *APIError
 	if errors.As(err, &apiErr) {
 		payload := map[string]any{
-			"code": apiErr.Code,
-			"message": apiErr.Message,
+			"code":      apiErr.Code,
+			"message":   apiErr.Message,
 			"requestId": middleware.GetReqID(r.Context()),
 		}
 		if apiErr.Details != nil {
@@ -140,8 +140,8 @@ func WriteError(w http.ResponseWriter, r *http.Request, err error) {
 		return
 	}
 	WriteJSON(w, http.StatusInternalServerError, map[string]any{"error": map[string]any{
-		"code": "internal_error",
-		"message": "An unexpected error occurred.",
+		"code":      "internal_error",
+		"message":   "An unexpected error occurred.",
 		"requestId": middleware.GetReqID(r.Context()),
 	}})
 }
@@ -151,4 +151,3 @@ func WriteJSON(w http.ResponseWriter, status int, value any) {
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(value)
 }
-

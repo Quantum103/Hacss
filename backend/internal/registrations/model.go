@@ -33,12 +33,12 @@ type Registration struct {
 }
 
 type EventSummary struct {
-	ID      string
-	Title   string
+	ID       string
+	Title    string
 	StartsAt time.Time
 	EndsAt   time.Time
 	Location string
-	Status  string
+	Status   string
 }
 
 type MyRegistration struct {
@@ -47,10 +47,10 @@ type MyRegistration struct {
 }
 
 type Student struct {
-	ID        string
-	FullName  string
-	Group     *string
-	Email     string
+	ID       string
+	FullName string
+	Group    *string
+	Email    string
 }
 
 type Participant struct {

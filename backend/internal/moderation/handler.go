@@ -3,10 +3,10 @@ package moderation
 import (
 	"bytes"
 	"encoding/json"
-	"io"
 	"fmt"
-	"net/http"
+	"io"
 	"mime"
+	"net/http"
 	"strconv"
 
 	"github.com/Quantum103/Hacss/backend/internal/auth"
@@ -56,7 +56,7 @@ func (h *Handler) listEvents(w http.ResponseWriter, r *http.Request) {
 		totalPages = (total + filter.PageSize - 1) / filter.PageSize
 	}
 	events.WriteJSON(w, http.StatusOK, map[string]any{
-		"data": items,
+		"data":       items,
 		"pagination": events.Pagination{Page: filter.Page, PageSize: filter.PageSize, TotalItems: total, TotalPages: totalPages},
 	})
 }
@@ -146,7 +146,7 @@ func (h *Handler) listLogs(w http.ResponseWriter, r *http.Request) {
 		totalPages = (total + filter.PageSize - 1) / filter.PageSize
 	}
 	events.WriteJSON(w, http.StatusOK, map[string]any{
-		"data": items,
+		"data":       items,
 		"pagination": Pagination{Page: filter.Page, PageSize: filter.PageSize, TotalItems: total, TotalPages: totalPages},
 	})
 }

@@ -3,24 +3,41 @@ package auth
 import "time"
 
 type Role string
+
 const (
-	RoleStudent Role = "student"
+	RoleStudent   Role = "student"
 	RoleOrganizer Role = "organizer"
-	RoleAdmin Role = "admin"
+	RoleAdmin     Role = "admin"
 )
 
 type User struct {
-	ID string `json:"id"`
-	Email string `json:"email"`
-	FullName string `json:"fullName"`
-	Group *string `json:"group"`
-	Role Role `json:"role"`
+	ID        string    `json:"id"`
+	Email     string    `json:"email"`
+	FullName  string    `json:"fullName"`
+	Group     *string   `json:"group"`
+	Role      Role      `json:"role"`
 	CreatedAt time.Time `json:"createdAt"`
 }
-type UserRecord struct { User; PasswordHash string }
-type Principal struct { User; SessionID string }
-type RegisterInput struct { FullName, Group, Email, Password string }
-type LoginInput struct { Email, Password string }
-type SessionToCreate struct { TokenHash, CSRFHash []byte; ExpiresAt time.Time }
-type SessionRecord struct { User User; SessionID string; CSRFHash []byte }
-type SessionResult struct { User User; Token string }
+type UserRecord struct {
+	User
+	PasswordHash string
+}
+type Principal struct {
+	User
+	SessionID string
+}
+type RegisterInput struct{ FullName, Group, Email, Password string }
+type LoginInput struct{ Email, Password string }
+type SessionToCreate struct {
+	TokenHash, CSRFHash []byte
+	ExpiresAt           time.Time
+}
+type SessionRecord struct {
+	User      User
+	SessionID string
+	CSRFHash  []byte
+}
+type SessionResult struct {
+	User  User
+	Token string
+}

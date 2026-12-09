@@ -42,15 +42,15 @@ type StudentDTO struct {
 }
 
 type ParticipantDTO struct {
-	ID          string      `json:"id"`
-	Status      Status      `json:"status"`
-	CreatedAt   time.Time   `json:"createdAt"`
-	CancelledAt *time.Time  `json:"cancelledAt"`
-	Student     StudentDTO  `json:"student"`
+	ID          string     `json:"id"`
+	Status      Status     `json:"status"`
+	CreatedAt   time.Time  `json:"createdAt"`
+	CancelledAt *time.Time `json:"cancelledAt"`
+	Student     StudentDTO `json:"student"`
 }
 
 type PageDTO struct {
-	Data       any             `json:"data"`
+	Data       any               `json:"data"`
 	Pagination events.Pagination `json:"pagination"`
 }
 

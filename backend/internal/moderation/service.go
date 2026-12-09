@@ -41,7 +41,9 @@ func (s *Service) Approve(ctx context.Context, eventID, actorID, comment string)
 		return events.Event{}, events.ValidationError(map[string]string{"comment": "Comment must contain at most 2000 characters."})
 	}
 	var value *string
-	if comment != "" { value = &comment }
+	if comment != "" {
+		value = &comment
+	}
 	return s.repository.Transition(ctx, eventID, actorID, events.StatusApproved, value)
 }
 

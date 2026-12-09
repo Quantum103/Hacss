@@ -521,7 +521,7 @@ func TestHTTPRegistrationCancellationAndRoleRestrictions(t *testing.T) {
 		t.Fatal(err)
 	}
 	security := config.SecurityConfig{
-		AllowedOrigins: []string{"https://campus.example.test"},
+		AllowedOrigins:    []string{"https://campus.example.test"},
 		SessionCookieName: "campus_session",
 	}
 	authHandler := auth.NewHandler(authService, security)

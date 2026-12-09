@@ -66,40 +66,54 @@ func DecodePatch(w http.ResponseWriter, r *http.Request) (Patch, error) {
 	var patch Patch
 	if value, ok := raw["title"]; ok {
 		var parsed string
-		if err := json.Unmarshal(value, &parsed); err != nil { return Patch{}, invalidFieldType("title") }
+		if err := json.Unmarshal(value, &parsed); err != nil {
+			return Patch{}, invalidFieldType("title")
+		}
 		patch.Title = &parsed
 	}
 	if value, ok := raw["description"]; ok {
 		var parsed string
-		if err := json.Unmarshal(value, &parsed); err != nil { return Patch{}, invalidFieldType("description") }
+		if err := json.Unmarshal(value, &parsed); err != nil {
+			return Patch{}, invalidFieldType("description")
+		}
 		patch.Description = &parsed
 	}
 	if value, ok := raw["category"]; ok {
 		var parsed string
-		if err := json.Unmarshal(value, &parsed); err != nil { return Patch{}, invalidFieldType("category") }
+		if err := json.Unmarshal(value, &parsed); err != nil {
+			return Patch{}, invalidFieldType("category")
+		}
 		category := Category(parsed)
 		patch.Category = &category
 	}
 	if value, ok := raw["location"]; ok {
 		var parsed string
-		if err := json.Unmarshal(value, &parsed); err != nil { return Patch{}, invalidFieldType("location") }
+		if err := json.Unmarshal(value, &parsed); err != nil {
+			return Patch{}, invalidFieldType("location")
+		}
 		patch.Location = &parsed
 	}
 	if value, ok := raw["startsAt"]; ok {
 		parsed, err := parseTimestamp(value)
-		if err != nil { return Patch{}, invalidFieldType("startsAt") }
+		if err != nil {
+			return Patch{}, invalidFieldType("startsAt")
+		}
 		patch.StartsAt = &parsed
 	}
 	if value, ok := raw["endsAt"]; ok {
 		parsed, err := parseTimestamp(value)
-		if err != nil { return Patch{}, invalidFieldType("endsAt") }
+		if err != nil {
+			return Patch{}, invalidFieldType("endsAt")
+		}
 		patch.EndsAt = &parsed
 	}
 	if value, ok := raw["capacity"]; ok {
 		patch.CapacitySet = true
 		if !bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
 			var parsed int
-			if err := json.Unmarshal(value, &parsed); err != nil { return Patch{}, invalidFieldType("capacity") }
+			if err := json.Unmarshal(value, &parsed); err != nil {
+				return Patch{}, invalidFieldType("capacity")
+			}
 			patch.Capacity = &parsed
 		}
 	}
@@ -108,18 +122,28 @@ func DecodePatch(w http.ResponseWriter, r *http.Request) (Patch, error) {
 
 func parseTimestamp(raw json.RawMessage) (time.Time, error) {
 	var value string
-	if err := json.Unmarshal(raw, &value); err != nil { return time.Time{}, err }
-	if strings.TrimSpace(value) == "" { return time.Time{}, fmt.Errorf("timestamp is required") }
+	if err := json.Unmarshal(raw, &value); err != nil {
+		return time.Time{}, err
+	}
+	if strings.TrimSpace(value) == "" {
+		return time.Time{}, fmt.Errorf("timestamp is required")
+	}
 	parsed, err := time.Parse(time.RFC3339Nano, value)
-	if err != nil { return time.Time{}, err }
+	if err != nil {
+		return time.Time{}, err
+	}
 	return parsed.UTC(), nil
 }
 
 func ParseTimestamp(value string) (time.Time, error) {
 	value = strings.TrimSpace(value)
-	if value == "" { return time.Time{}, fmt.Errorf("timestamp is required") }
+	if value == "" {
+		return time.Time{}, fmt.Errorf("timestamp is required")
+	}
 	parsed, err := time.Parse(time.RFC3339Nano, value)
-	if err != nil { return time.Time{}, err }
+	if err != nil {
+		return time.Time{}, err
+	}
 	return parsed.UTC(), nil
 }
 

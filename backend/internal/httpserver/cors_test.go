@@ -17,11 +17,15 @@ func TestCORSPreflightAllowsOnlyExplicitOriginAndHeaders(t *testing.T) {
 	req.Header.Set("Access-Control-Request-Headers", "content-type,x-csrf-token")
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, req)
-	if rec.Code != http.StatusNoContent { t.Fatalf("expected preflight 204, got %d: %s", rec.Code, rec.Body.String()) }
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("expected preflight 204, got %d: %s", rec.Code, rec.Body.String())
+	}
 	if rec.Header().Get("Access-Control-Allow-Origin") != "https://campus.example.edu" || rec.Header().Get("Access-Control-Allow-Credentials") != "true" {
 		t.Fatalf("unexpected CORS headers: %v", rec.Header())
 	}
-	if rec.Header().Get("Access-Control-Allow-Origin") == "*" { t.Fatal("wildcard origin must never be used with credentials") }
+	if rec.Header().Get("Access-Control-Allow-Origin") == "*" {
+		t.Fatal("wildcard origin must never be used with credentials")
+	}
 }
 
 func TestCORSRejectsUnlistedOrigin(t *testing.T) {
@@ -30,6 +34,10 @@ func TestCORSRejectsUnlistedOrigin(t *testing.T) {
 	req.Header.Set("Origin", "https://evil.example")
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, req)
-	if rec.Code != http.StatusForbidden { t.Fatalf("expected 403, got %d", rec.Code) }
-	if rec.Header().Get("Access-Control-Allow-Origin") != "" { t.Fatal("disallowed origin must not receive CORS permission") }
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403, got %d", rec.Code)
+	}
+	if rec.Header().Get("Access-Control-Allow-Origin") != "" {
+		t.Fatal("disallowed origin must not receive CORS permission")
+	}
 }

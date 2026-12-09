@@ -13,7 +13,9 @@ func TestParsePublicFilterCombinesSupportedParameters(t *testing.T) {
 		nil,
 	)
 	filter, err := ParseFilter(request, ScopePublic)
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	if filter.Page != 2 || filter.PageSize != 15 || filter.Query != "campus" ||
 		filter.Category != "educational" || filter.Sort != "createdAt" || filter.Order != "desc" {
 		t.Fatalf("unexpected parsed filter: %+v", filter)
@@ -26,7 +28,9 @@ func TestParsePublicFilterCombinesSupportedParameters(t *testing.T) {
 func TestParseAdminFilterDefaultsToPendingAndCreatedAscending(t *testing.T) {
 	request := httptest.NewRequest(http.MethodGet, "/api/v1/admin/events", nil)
 	filter, err := ParseFilter(request, ScopeAdmin)
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	if filter.Status != "pending" || filter.Sort != "createdAt" || filter.Order != "asc" {
 		t.Fatalf("unexpected admin defaults: %+v", filter)
 	}
@@ -57,7 +61,9 @@ func TestDecodePatchAllowsExplicitNullCapacityAndRejectsManagedFields(t *testing
 		strings.NewReader("{\"title\":\"Updated\",\"capacity\":null}"))
 	request.Header.Set("Content-Type", "application/json")
 	patch, err := DecodePatch(httptest.NewRecorder(), request)
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	if patch.Title == nil || *patch.Title != "Updated" || !patch.CapacitySet || patch.Capacity != nil {
 		t.Fatalf("explicit null capacity must clear the limit: %+v", patch)
 	}

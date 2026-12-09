@@ -93,12 +93,12 @@ func run() error {
 
 	address := net.JoinHostPort(cfg.HTTP.Host, strconv.Itoa(cfg.HTTP.Port))
 	server := &http.Server{
-		Addr:              address,
+		Addr: address,
 		Handler: httpserver.NewRouter(logger, pool, cfg.Database.ConnectTimeout, httpserver.RouterOptions{
-			AllowedOrigins: cfg.Security.AllowedOrigins,
-			AuthHandler: authHandler,
-			EventsHandler: eventHandler,
-			ModerationHandler: moderationHandler,
+			AllowedOrigins:       cfg.Security.AllowedOrigins,
+			AuthHandler:          authHandler,
+			EventsHandler:        eventHandler,
+			ModerationHandler:    moderationHandler,
 			RegistrationsHandler: registrationHandler,
 		}),
 		ReadHeaderTimeout: cfg.HTTP.ReadTimeout,

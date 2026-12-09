@@ -46,12 +46,18 @@ func newFixture(t *testing.T) *fixture {
 	defer cancel()
 
 	adminConfig, err := pgxpool.ParseConfig(dsn)
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	adminPool, err := pgxpool.NewWithConfig(ctx, adminConfig)
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	random := make([]byte, 8)
-	if _, err := rand.Read(random); err != nil { t.Fatal(err) }
+	if _, err := rand.Read(random); err != nil {
+		t.Fatal(err)
+	}
 	schema := "campus_events_test_" + fmt.Sprintf("%x", random)
 	if _, err := adminPool.Exec(ctx, "CREATE SCHEMA "+schema); err != nil {
 		adminPool.Close()
@@ -59,7 +65,9 @@ func newFixture(t *testing.T) *fixture {
 	}
 
 	poolConfig, err := pgxpool.ParseConfig(dsn)
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	poolConfig.ConnConfig.RuntimeParams["search_path"] = schema
 	pool, err := pgxpool.NewWithConfig(ctx, poolConfig)
 	if err != nil {
@@ -72,10 +80,14 @@ func newFixture(t *testing.T) *fixture {
 		t.Helper()
 		path := filepath.Join("..", "..", "migrations", name)
 		raw, err := os.ReadFile(path)
-		if err != nil { t.Fatal(err) }
+		if err != nil {
+			t.Fatal(err)
+		}
 		for _, statement := range strings.Split(string(raw), ";") {
 			statement = strings.TrimSpace(statement)
-			if statement == "" { continue }
+			if statement == "" {
+				continue
+			}
 			if _, err := pool.Exec(ctx, statement); err != nil {
 				t.Fatalf("apply migration %s: %v", name, err)
 			}
@@ -101,13 +113,17 @@ func newFixture(t *testing.T) *fixture {
 func (f *fixture) addUser(t *testing.T, name, email, role string) string {
 	t.Helper()
 	group := any(nil)
-	if role == "student" { group = "TEST-01" }
+	if role == "student" {
+		group = "TEST-01"
+	}
 	var id string
 	err := f.pool.QueryRow(context.Background(),
 		"INSERT INTO users (full_name,student_group,email,password_hash,role) VALUES ($1,$2,$3,'test-hash',$4) RETURNING id::text",
 		name, group, email, role,
 	).Scan(&id)
-	if err != nil { t.Fatalf("insert %s user: %v", role, err) }
+	if err != nil {
+		t.Fatalf("insert %s user: %v", role, err)
+	}
 	return id
 }
 
@@ -119,25 +135,35 @@ func (f *fixture) addEvent(t *testing.T, owner, title, description, category, st
 			"VALUES ($1,$2,$3,$4,'Main building',$5,$6,$7,$8) RETURNING id::text",
 		owner, title, description, category, startsAt, endsAt, capacity, status,
 	).Scan(&id)
-	if err != nil { t.Fatalf("insert event %q: %v", title, err) }
+	if err != nil {
+		t.Fatalf("insert event %q: %v", title, err)
+	}
 	return id
 }
 
 func eventService(t *testing.T, f *fixture) *events.Service {
 	t.Helper()
 	repository, err := events.NewPostgresRepository(f.pool)
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	service, err := events.NewService(repository)
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	return service
 }
 
 func moderationService(t *testing.T, f *fixture, es *events.Service) *moderation.Service {
 	t.Helper()
 	repository, err := moderation.NewPostgresRepository(f.pool)
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	service, err := moderation.NewService(repository, es)
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	return service
 }
 
@@ -169,7 +195,9 @@ func TestPublicFeedFiltersSearchAndPaginationUseTheSameConditions(t *testing.T) 
 		DateFrom: &from, DateTo: &to, Sort: "startsAt", Order: "asc",
 	}
 	items, total, err := service.ListPublic(context.Background(), filter)
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	if total != 2 || len(items) != 1 {
 		t.Fatalf("combined filters/pagination mismatch: total=%d pageItems=%d", total, len(items))
 	}
@@ -178,14 +206,18 @@ func TestPublicFeedFiltersSearchAndPaginationUseTheSameConditions(t *testing.T) 
 	}
 	filter.Page = 2
 	secondPage, secondTotal, err := service.ListPublic(context.Background(), filter)
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	if secondTotal != total || len(secondPage) != 1 || secondPage[0].Title != "Needle title" {
 		t.Fatalf("page two mismatch: total=%d events=%+v", secondTotal, secondPage)
 	}
 
 	filter.Page, filter.PageSize, filter.Query = 1, 20, "needle in description"
 	search, searchTotal, err := service.ListPublic(context.Background(), filter)
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	if searchTotal != 1 || search[0].Title != "Open day" {
 		t.Fatalf("description search failed: total=%d events=%+v", searchTotal, search)
 	}
@@ -213,7 +245,9 @@ func TestOrganizerCreateOwnershipSubmitAndApprovedEditAreAtomic(t *testing.T) {
 		Title: "Draft event", Description: "Description", Category: events.CategoryEducational,
 		Location: "Campus", StartsAt: start, EndsAt: end,
 	})
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	if created.Status != events.StatusDraft {
 		t.Fatalf("new event must be draft, got %s", created.Status)
 	}
@@ -225,13 +259,17 @@ func TestOrganizerCreateOwnershipSubmitAndApprovedEditAreAtomic(t *testing.T) {
 		t.Fatalf("other organizer must not edit a foreign event and must receive 404: %v", err)
 	}
 	owned, ownedTotal, err := service.ListOrganizer(context.Background(), f.organizer, events.Filter{Page: 1, PageSize: 20, Sort: "createdAt", Order: "desc"})
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	if ownedTotal != 1 || len(owned) != 1 || owned[0].ID != created.ID {
 		t.Fatalf("organizer list must be owner-scoped: %+v", owned)
 	}
 
 	submitted, err := service.Submit(context.Background(), f.organizer, created.ID)
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	if submitted.Status != events.StatusPending {
 		t.Fatalf("submit must transition draft to pending, got %s", submitted.Status)
 	}
@@ -239,7 +277,9 @@ func TestOrganizerCreateOwnershipSubmitAndApprovedEditAreAtomic(t *testing.T) {
 		t.Fatalf("pending event cannot be submitted again: %v", err)
 	}
 	logs, logTotal, err := modService.ListLogs(context.Background(), created.ID, moderation.LogFilter{Page: 1, PageSize: 20, Order: "asc"})
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	if logTotal != 1 || len(logs) != 1 || logs[0].FromStatus != "draft" || logs[0].ToStatus != "pending" {
 		t.Fatalf("submit moderation log missing: %+v", logs)
 	}
@@ -248,12 +288,16 @@ func TestOrganizerCreateOwnershipSubmitAndApprovedEditAreAtomic(t *testing.T) {
 	approvedID := f.addEvent(t, f.organizer, "Approved event", "Before edit", "educational", "approved", approvedStart, approvedEnd, nil)
 	title := "Edited approved event"
 	updated, err := service.Update(context.Background(), f.organizer, approvedID, events.Patch{Title: &title})
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	if updated.Status != events.StatusPending || updated.Title != title {
 		t.Fatalf("editing approved event must return it to pending: %+v", updated)
 	}
 	logs, logTotal, err = modService.ListLogs(context.Background(), approvedID, moderation.LogFilter{Page: 1, PageSize: 20, Order: "asc"})
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	if logTotal != 1 || logs[0].FromStatus != "approved" || logs[0].ToStatus != "pending" {
 		t.Fatalf("approved edit log missing: %+v", logs)
 	}
@@ -269,7 +313,9 @@ func TestCapacityCannotBeLowerThanActiveRegistrations(t *testing.T) {
 	for _, studentID := range []string{f.student, secondStudent} {
 		_, err := f.pool.Exec(context.Background(),
 			"INSERT INTO registrations (event_id,student_id,status) VALUES ($1,$2,'active')", eventID, studentID)
-		if err != nil { t.Fatal(err) }
+		if err != nil {
+			t.Fatal(err)
+		}
 	}
 	tooSmall := 1
 	_, err := service.Update(context.Background(), f.organizer, eventID, events.Patch{CapacitySet: true, Capacity: &tooSmall})
@@ -287,16 +333,24 @@ func TestModerationApproveRejectReasonAndInvalidTransitions(t *testing.T) {
 	approveID := f.addEvent(t, f.organizer, "Approve", "Desc", "educational", "pending", start, end, nil)
 
 	approved, err := ms.Approve(context.Background(), approveID, f.admin, "Meets requirements")
-	if err != nil { t.Fatal(err) }
-	if approved.Status != events.StatusApproved { t.Fatalf("expected approved, got %s", approved.Status) }
+	if err != nil {
+		t.Fatal(err)
+	}
+	if approved.Status != events.StatusApproved {
+		t.Fatalf("expected approved, got %s", approved.Status)
+	}
 	if _, err := ms.Approve(context.Background(), approveID, f.admin, ""); err == nil {
 		t.Fatal("approved event cannot be approved a second time")
 	} else {
 		var apiErr *events.APIError
-		if !errors.As(err, &apiErr) || apiErr.Code != "invalid_event_transition" { t.Fatalf("unexpected second approve error: %v", err) }
+		if !errors.As(err, &apiErr) || apiErr.Code != "invalid_event_transition" {
+			t.Fatalf("unexpected second approve error: %v", err)
+		}
 	}
 	logs, total, err := ms.ListLogs(context.Background(), approveID, moderation.LogFilter{Page: 1, PageSize: 20, Order: "asc"})
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	if total != 1 || logs[0].FromStatus != "pending" || logs[0].ToStatus != "approved" || logs[0].Comment == nil || *logs[0].Comment != "Meets requirements" {
 		t.Fatalf("approve log mismatch: %+v", logs)
 	}
@@ -307,24 +361,33 @@ func TestModerationApproveRejectReasonAndInvalidTransitions(t *testing.T) {
 		t.Fatal("rejection without a reason must fail")
 	} else {
 		var apiErr *events.APIError
-		if !errors.As(err, &apiErr) || apiErr.Status != http.StatusUnprocessableEntity { t.Fatalf("unexpected missing reason error: %v", err) }
+		if !errors.As(err, &apiErr) || apiErr.Status != http.StatusUnprocessableEntity {
+			t.Fatalf("unexpected missing reason error: %v", err)
+		}
 	}
 	rejected, err := ms.Reject(context.Background(), rejectID, f.admin, "Missing location")
-	if err != nil { t.Fatal(err) }
-	if rejected.Status != events.StatusRejected { t.Fatalf("expected rejected, got %s", rejected.Status) }
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rejected.Status != events.StatusRejected {
+		t.Fatalf("expected rejected, got %s", rejected.Status)
+	}
 	logs, total, err = ms.ListLogs(context.Background(), rejectID, moderation.LogFilter{Page: 1, PageSize: 20, Order: "asc"})
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	if total != 1 || logs[0].ToStatus != "rejected" || logs[0].Comment == nil || *logs[0].Comment != "Missing location" {
 		t.Fatalf("reject log mismatch: %+v", logs)
 	}
 
 	items, count, err := ms.ListEvents(context.Background(), events.Filter{Page: 1, PageSize: 20, Status: "pending", Sort: "createdAt", Order: "asc"})
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	if count != 1 || len(items) != 1 || items[0].ID != pendingID {
 		t.Fatalf("admin pending filter must return only the event still queued: count=%d items=%+v", count, items)
 	}
 }
-
 
 func TestModerationTransitionAndLogRollbackTogetherWhenLogInsertFails(t *testing.T) {
 	f := newFixture(t)
@@ -363,24 +426,42 @@ func TestConcurrentApproveAndRejectOnlyAllowOneTransition(t *testing.T) {
 	var wg sync.WaitGroup
 	errs := make(chan error, 2)
 	wg.Add(2)
-	go func() { defer wg.Done(); _, err := ms.Approve(context.Background(), eventID, f.admin, "Approved"); errs <- err }()
-	go func() { defer wg.Done(); _, err := ms.Reject(context.Background(), eventID, f.admin, "Rejected"); errs <- err }()
+	go func() {
+		defer wg.Done()
+		_, err := ms.Approve(context.Background(), eventID, f.admin, "Approved")
+		errs <- err
+	}()
+	go func() {
+		defer wg.Done()
+		_, err := ms.Reject(context.Background(), eventID, f.admin, "Rejected")
+		errs <- err
+	}()
 	wg.Wait()
 	close(errs)
 
 	successes, conflicts := 0, 0
 	for err := range errs {
-		if err == nil { successes++; continue }
+		if err == nil {
+			successes++
+			continue
+		}
 		var apiErr *events.APIError
-		if errors.As(err, &apiErr) && apiErr.Status == http.StatusConflict { conflicts++; continue }
+		if errors.As(err, &apiErr) && apiErr.Status == http.StatusConflict {
+			conflicts++
+			continue
+		}
 		t.Fatalf("unexpected concurrent moderation result: %v", err)
 	}
 	if successes != 1 || conflicts != 1 {
 		t.Fatalf("event row lock must serialize status changes; success=%d conflicts=%d", successes, conflicts)
 	}
 	var logCount int
-	if err := f.pool.QueryRow(context.Background(), "SELECT count(*) FROM moderation_logs WHERE event_id=$1", eventID).Scan(&logCount); err != nil { t.Fatal(err) }
-	if logCount != 1 { t.Fatalf("exactly one moderation log expected, got %d", logCount) }
+	if err := f.pool.QueryRow(context.Background(), "SELECT count(*) FROM moderation_logs WHERE event_id=$1", eventID).Scan(&logCount); err != nil {
+		t.Fatal(err)
+	}
+	if logCount != 1 {
+		t.Fatalf("exactly one moderation log expected, got %d", logCount)
+	}
 }
 
 func TestOrganizerEditRacingWithApprovalRemainsConsistent(t *testing.T) {
@@ -394,58 +475,93 @@ func TestOrganizerEditRacingWithApprovalRemainsConsistent(t *testing.T) {
 	var wg sync.WaitGroup
 	errs := make(chan error, 2)
 	wg.Add(2)
-	go func() { defer wg.Done(); _, err := es.Update(context.Background(), f.organizer, eventID, events.Patch{Title: &title}); errs <- err }()
-	go func() { defer wg.Done(); _, err := ms.Approve(context.Background(), eventID, f.admin, "Reviewed"); errs <- err }()
+	go func() {
+		defer wg.Done()
+		_, err := es.Update(context.Background(), f.organizer, eventID, events.Patch{Title: &title})
+		errs <- err
+	}()
+	go func() {
+		defer wg.Done()
+		_, err := ms.Approve(context.Background(), eventID, f.admin, "Reviewed")
+		errs <- err
+	}()
 	wg.Wait()
 	close(errs)
 	for err := range errs {
-		if err != nil { t.Fatalf("serialized edit/approval should both complete: %v", err) }
+		if err != nil {
+			t.Fatalf("serialized edit/approval should both complete: %v", err)
+		}
 	}
 
 	var status string
-	if err := f.pool.QueryRow(context.Background(), "SELECT status FROM events WHERE id=$1", eventID).Scan(&status); err != nil { t.Fatal(err) }
-	if status != "pending" && status != "approved" { t.Fatalf("unexpected final status %q", status) }
+	if err := f.pool.QueryRow(context.Background(), "SELECT status FROM events WHERE id=$1", eventID).Scan(&status); err != nil {
+		t.Fatal(err)
+	}
+	if status != "pending" && status != "approved" {
+		t.Fatalf("unexpected final status %q", status)
+	}
 	var logCount int
-	if err := f.pool.QueryRow(context.Background(), "SELECT count(*) FROM moderation_logs WHERE event_id=$1", eventID).Scan(&logCount); err != nil { t.Fatal(err) }
-	if status == "approved" && logCount != 1 { t.Fatalf("approved final state must have one transition log, got %d", logCount) }
-	if status == "pending" && logCount != 2 { t.Fatalf("approved-then-edited final state must have both logs, got %d", logCount) }
+	if err := f.pool.QueryRow(context.Background(), "SELECT count(*) FROM moderation_logs WHERE event_id=$1", eventID).Scan(&logCount); err != nil {
+		t.Fatal(err)
+	}
+	if status == "approved" && logCount != 1 {
+		t.Fatalf("approved final state must have one transition log, got %d", logCount)
+	}
+	if status == "pending" && logCount != 2 {
+		t.Fatalf("approved-then-edited final state must have both logs, got %d", logCount)
+	}
 }
 
-type poolPinger struct { pool *pgxpool.Pool }
+type poolPinger struct{ pool *pgxpool.Pool }
+
 func (p poolPinger) Ping(ctx context.Context) error { return p.pool.Ping(ctx) }
 
 func TestHTTPAuthenticationRBACAndCSRFUseExistingAuthMiddleware(t *testing.T) {
 	f := newFixture(t)
 	authRepository := auth.NewPostgresRepository(f.pool)
 	authService, err := auth.NewService(authRepository, auth.Argon2idHasher{})
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	security := config.SecurityConfig{
-		AllowedOrigins: []string{"https://campus.example.test"},
+		AllowedOrigins:    []string{"https://campus.example.test"},
 		SessionCookieName: "campus_session",
 	}
 	authHandler := auth.NewHandler(authService, security)
 
 	eventRepo, err := events.NewPostgresRepository(f.pool)
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	eventService, err := events.NewService(eventRepo)
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	eventHandler, err := events.NewHandler(eventService)
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	modRepo, err := moderation.NewPostgresRepository(f.pool)
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	modService, err := moderation.NewService(modRepo, eventService)
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	modHandler, err := moderation.NewHandler(modService)
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	router := httpserver.NewRouter(
 		slog.New(slog.NewTextHandler(io.Discard, nil)),
 		poolPinger{pool: f.pool},
 		time.Second,
 		httpserver.RouterOptions{
-			AllowedOrigins: security.AllowedOrigins,
-			AuthHandler: authHandler,
-			EventsHandler: eventHandler,
+			AllowedOrigins:    security.AllowedOrigins,
+			AuthHandler:       authHandler,
+			EventsHandler:     eventHandler,
 			ModerationHandler: modHandler,
 		},
 	)
@@ -457,10 +573,18 @@ func TestHTTPAuthenticationRBACAndCSRFUseExistingAuthMiddleware(t *testing.T) {
 	request := func(method, path string, body []byte, cookie, csrf string, withOrigin bool) *httptest.ResponseRecorder {
 		t.Helper()
 		req := httptest.NewRequest(method, path, bytes.NewReader(body))
-		if len(body) > 0 { req.Header.Set("Content-Type", "application/json") }
-		if cookie != "" { req.AddCookie(&http.Cookie{Name: "campus_session", Value: cookie}) }
-		if csrf != "" { req.Header.Set("X-CSRF-Token", csrf) }
-		if withOrigin { req.Header.Set("Origin", security.AllowedOrigins[0]) }
+		if len(body) > 0 {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		if cookie != "" {
+			req.AddCookie(&http.Cookie{Name: "campus_session", Value: cookie})
+		}
+		if csrf != "" {
+			req.Header.Set("X-CSRF-Token", csrf)
+		}
+		if withOrigin {
+			req.Header.Set("Origin", security.AllowedOrigins[0])
+		}
 		recorder := httptest.NewRecorder()
 		router.ServeHTTP(recorder, req)
 		return recorder
@@ -492,7 +616,9 @@ func TestHTTPAuthenticationRBACAndCSRFUseExistingAuthMiddleware(t *testing.T) {
 		t.Fatalf("organizer should create event with valid session+CSRF, got %d: %s", created.Code, created.Body.String())
 	}
 	var createResponse map[string]any
-	if err := json.Unmarshal(created.Body.Bytes(), &createResponse); err != nil { t.Fatal(err) }
+	if err := json.Unmarshal(created.Body.Bytes(), &createResponse); err != nil {
+		t.Fatal(err)
+	}
 	data := createResponse["data"].(map[string]any)
 	eventID := data["id"].(string)
 	status := data["status"].(string)
@@ -506,7 +632,9 @@ func TestHTTPAuthenticationRBACAndCSRFUseExistingAuthMiddleware(t *testing.T) {
 	}
 
 	submitted := request(http.MethodPost, "/api/v1/organizer/events/"+eventID+"/submit", nil, organizerCookie, organizerCSRF, true)
-	if submitted.Code != http.StatusOK { t.Fatalf("submit failed: %d %s", submitted.Code, submitted.Body.String()) }
+	if submitted.Code != http.StatusOK {
+		t.Fatalf("submit failed: %d %s", submitted.Code, submitted.Body.String())
+	}
 	if got := request(http.MethodPost, "/api/v1/admin/events/"+eventID+"/approve", nil, adminCookie, "", true); got.Code != http.StatusForbidden {
 		t.Fatalf("admin moderation must require CSRF, got %d", got.Code)
 	}
@@ -522,8 +650,12 @@ func createSession(t *testing.T, f *fixture, userID string) (string, string) {
 	t.Helper()
 	tokenBytes := make([]byte, 32)
 	csrfBytes := make([]byte, 32)
-	if _, err := rand.Read(tokenBytes); err != nil { t.Fatal(err) }
-	if _, err := rand.Read(csrfBytes); err != nil { t.Fatal(err) }
+	if _, err := rand.Read(tokenBytes); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rand.Read(csrfBytes); err != nil {
+		t.Fatal(err)
+	}
 	token := base64.RawURLEncoding.EncodeToString(tokenBytes)
 	csrf := base64.RawURLEncoding.EncodeToString(csrfBytes)
 	tokenHash := sha256.Sum256([]byte(token))
@@ -532,6 +664,8 @@ func createSession(t *testing.T, f *fixture, userID string) (string, string) {
 		"INSERT INTO sessions (user_id,token_hash,csrf_token_hash,expires_at) VALUES ($1,$2,$3,clock_timestamp()+interval '1 hour')",
 		userID, tokenHash[:], csrfHash[:],
 	)
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	return token, csrf
 }

@@ -105,9 +105,13 @@ func (r *PostgresRepository) ListLogs(ctx context.Context, eventID string, filte
 		order = "ASC"
 	}
 	page := filter.Page
-	if page < 1 { page = 1 }
+	if page < 1 {
+		page = 1
+	}
 	pageSize := filter.PageSize
-	if pageSize < 1 { pageSize = 20 }
+	if pageSize < 1 {
+		pageSize = 20
+	}
 	offset := int64(page-1) * int64(pageSize)
 	rows, err := r.pool.Query(ctx,
 		"SELECT id::text,actor_user_id::text,actor_role,from_status,to_status,comment,created_at "+
