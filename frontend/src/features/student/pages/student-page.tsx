@@ -10,7 +10,6 @@ import { Card, CardContent } from '@/shared/ui/card';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/shared/ui/dialog';
 import { EmptyState } from '@/shared/ui/empty-state';
 import { ErrorState } from '@/shared/ui/error-state';
-import { LoadingState } from '@/shared/ui/loading-state';
 import { Skeleton } from '@/shared/ui/skeleton';
 import { useOptionalAuth } from '@/app/providers/auth-provider';
 
