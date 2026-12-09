@@ -182,7 +182,7 @@ func (h *Handler) createCurator(w http.ResponseWriter, r *http.Request) {
 		events.WriteError(w, r, err)
 		return
 	}
-	item, err := h.service.CreateCurator(r.Context(), actorID, body.FullName, body.Password)
+	item, err := h.service.CreateCurator(r.Context(), actorID, body.FullName, body.GroupName, body.Password)
 	if err != nil {
 		events.WriteError(w, r, err)
 		return
@@ -307,8 +307,9 @@ type curatorRequest struct {
 }
 
 type createCuratorRequest struct {
-	FullName string `json:"fullName"`
-	Password string `json:"password"`
+	FullName  string `json:"fullName"`
+	GroupName string `json:"groupName"`
+	Password  string `json:"password"`
 }
 
 type organizationAssignmentRequest struct {

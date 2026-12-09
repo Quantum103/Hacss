@@ -36,7 +36,14 @@ func (r *PostgresRepository) CreateStudentWithSession(ctx context.Context, fullN
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	var groupID, canonicalGroup string
-	err = tx.QueryRow(ctx, "SELECT id::text,name FROM student_groups WHERE lower(name)=lower($1)", group).Scan(&groupID, &canonicalGroup)
+	err = tx.QueryRow(ctx,
+		"SELECT g.id::text,g.name FROM student_groups g "+
+			"LEFT JOIN curator_group_assignments a ON a.student_group_id=g.id "+
+			"LEFT JOIN users c ON c.id=a.curator_id AND c.role='curator' "+
+			"WHERE lower(g.name)=lower($1) OR lower(c.full_name)=lower($1) "+
+			"ORDER BY CASE WHEN lower(c.full_name)=lower($1) THEN 0 ELSE 1 END,g.id LIMIT 1",
+		group,
+	).Scan(&groupID, &canonicalGroup)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return User{}, ErrStudentGroupNotFound
 	}

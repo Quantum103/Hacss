@@ -23,7 +23,7 @@ type Repository interface {
 	CreateGroup(context.Context, string, string) (StudentGroup, error)
 	UpdateGroup(context.Context, string, string, string) (StudentGroup, error)
 	ListCurators(context.Context, string) ([]Curator, error)
-	CreateCurator(context.Context, string, string, string) (Curator, error)
+	CreateCurator(context.Context, string, string, string, string) (Curator, error)
 	AssignCurator(context.Context, string, string, string) (StudentGroup, error)
 	RemoveCurator(context.Context, string, string) error
 	ListOrganizers(context.Context, string) ([]Organizer, error)
@@ -96,7 +96,7 @@ func (r *PostgresRepository) ListPublicCurators(ctx context.Context) ([]GroupOpt
 		"SELECT g.id::text,c.full_name FROM student_groups g "+
 			"JOIN curator_group_assignments a ON a.student_group_id=g.id "+
 			"JOIN users c ON c.id=a.curator_id AND c.role='curator' "+
-			"WHERE lower(g.name)=lower(btrim(c.full_name)) ORDER BY lower(c.full_name),c.id")
+			"ORDER BY lower(c.full_name),c.id,g.id")
 	if err != nil {
 		return nil, fmt.Errorf("list public curators: %w", err)
 	}
@@ -279,9 +279,10 @@ func (r *PostgresRepository) ListCurators(ctx context.Context, actorID string) (
 	}
 	rows, err := r.pool.Query(ctx,
 		"SELECT u.id::text,u.full_name,CASE WHEN u.email LIKE '%@campus.invalid' THEN '' ELSE u.email END,"+
-			"COUNT(DISTINCT s.id)::int,u.created_at "+
+			"COALESCE(string_agg(DISTINCT g.name, ', ' ORDER BY g.name), ''),COUNT(DISTINCT s.id)::int,u.created_at "+
 			"FROM users u "+
 			"LEFT JOIN curator_group_assignments a ON a.curator_id=u.id "+
+			"LEFT JOIN student_groups g ON g.id=a.student_group_id "+
 			"LEFT JOIN users s ON s.student_group_id=a.student_group_id AND s.role='student' "+
 			"WHERE u.role='curator' GROUP BY u.id ORDER BY lower(u.full_name),u.id")
 	if err != nil {
@@ -291,7 +292,7 @@ func (r *PostgresRepository) ListCurators(ctx context.Context, actorID string) (
 	items := make([]Curator, 0)
 	for rows.Next() {
 		var item Curator
-		if err := rows.Scan(&item.ID, &item.FullName, &item.Email, &item.StudentCount, &item.CreatedAt); err != nil {
+		if err := rows.Scan(&item.ID, &item.FullName, &item.Email, &item.GroupName, &item.StudentCount, &item.CreatedAt); err != nil {
 			return nil, fmt.Errorf("scan curator: %w", err)
 		}
 		items = append(items, item)
@@ -302,7 +303,7 @@ func (r *PostgresRepository) ListCurators(ctx context.Context, actorID string) (
 	return items, nil
 }
 
-func (r *PostgresRepository) CreateCurator(ctx context.Context, actorID, fullName, passwordHash string) (Curator, error) {
+func (r *PostgresRepository) CreateCurator(ctx context.Context, actorID, fullName, groupName, passwordHash string) (Curator, error) {
 	tx, err := beginAdminTx(ctx, r.pool, actorID)
 	if err != nil {
 		return Curator{}, err
@@ -320,13 +321,15 @@ func (r *PostgresRepository) CreateCurator(ctx context.Context, actorID, fullNam
 		return Curator{}, translateWriteError(err, "users_curator_full_name_unique", "curator_already_exists")
 	}
 
+	// The administrator supplies the group label. Reuse an existing unassigned
+	// group with the same case-insensitive name, or create it in this transaction.
 	var groupID string
 	err = tx.QueryRow(ctx,
 		"INSERT INTO student_groups (name) VALUES ($1) ON CONFLICT DO NOTHING RETURNING id::text",
-		fullName,
+		groupName,
 	).Scan(&groupID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		err = tx.QueryRow(ctx, "SELECT id::text FROM student_groups WHERE lower(name)=lower($1) FOR UPDATE", fullName).Scan(&groupID)
+		err = tx.QueryRow(ctx, "SELECT id::text FROM student_groups WHERE lower(name)=lower($1) FOR UPDATE", groupName).Scan(&groupID)
 	}
 	if err != nil {
 		return Curator{}, fmt.Errorf("create or find curator group: %w", err)
@@ -337,7 +340,7 @@ func (r *PostgresRepository) CreateCurator(ctx context.Context, actorID, fullNam
 			"VALUES ($1,$2,$3) ON CONFLICT (student_group_id) DO NOTHING",
 		item.ID, groupID, actorID,
 	); err != nil {
-		return Curator{}, fmt.Errorf("assign curator to own-name group: %w", err)
+		return Curator{}, fmt.Errorf("assign curator to administrator-provided group: %w", err)
 	}
 	var assignedCuratorID string
 	if err := tx.QueryRow(ctx,
@@ -350,6 +353,7 @@ func (r *PostgresRepository) CreateCurator(ctx context.Context, actorID, fullNam
 		return Curator{}, events.NewAPIError(http.StatusConflict, "curator_group_conflict", "A group with this name is already assigned to another curator.", nil)
 	}
 
+	item.GroupName = groupName
 	item.StudentCount = 0
 	if err := tx.Commit(ctx); err != nil {
 		return Curator{}, fmt.Errorf("commit curator creation: %w", err)

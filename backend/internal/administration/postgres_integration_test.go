@@ -388,7 +388,7 @@ func TestAdminCreatesCuratorAndCuratorCanSignInByFullName(t *testing.T) {
 	password := "curator-password-123"
 
 	created := f.request(http.MethodPost, "/admin/curators",
-		`{"fullName":"  Иванов Иван Иванович  ","password":"`+password+`"}`,
+		`{"fullName":"  Иванов Иван Иванович  ","groupName":"  ИС-21  ","password":"`+password+`"}`,
 		f.adminCookie, f.adminCSRF)
 	if created.Code != http.StatusCreated {
 		t.Fatalf("create curator: expected 201, got %d: %s", created.Code, created.Body.String())
@@ -397,7 +397,7 @@ func TestAdminCreatesCuratorAndCuratorCanSignInByFullName(t *testing.T) {
 		t.Fatal("curator creation response must not expose the plaintext password")
 	}
 	item := readData[administration.Curator](t, created)
-	if item.ID == "" || item.FullName != "Иванов Иван Иванович" || item.StudentCount != 0 {
+	if item.ID == "" || item.FullName != "Иванов Иван Иванович" || item.GroupName != "ИС-21" || item.StudentCount != 0 {
 		t.Fatalf("unexpected curator account response: %+v", item)
 	}
 
@@ -413,18 +413,18 @@ func TestAdminCreatesCuratorAndCuratorCanSignInByFullName(t *testing.T) {
 
 	var groupID string
 	if err := f.pool.QueryRow(context.Background(),
-		"SELECT id::text FROM student_groups WHERE lower(name)=lower($1)", item.FullName,
+		"SELECT id::text FROM student_groups WHERE lower(name)=lower($1)", item.GroupName,
 	).Scan(&groupID); err != nil {
-		t.Fatalf("curator FIO must become the matching student selection: %v", err)
+		t.Fatalf("administrator-provided group name must be created: %v", err)
 	}
 	var assignedCuratorID string
 	if err := f.pool.QueryRow(context.Background(),
 		"SELECT curator_id::text FROM curator_group_assignments WHERE student_group_id=$1", groupID,
 	).Scan(&assignedCuratorID); err != nil {
-		t.Fatalf("curator must be automatically assigned to the matching FIO: %v", err)
+		t.Fatalf("curator must be automatically assigned to the administrator-provided group: %v", err)
 	}
 	if assignedCuratorID != item.ID {
-		t.Fatalf("wrong curator assigned to FIO group: got %s want %s", assignedCuratorID, item.ID)
+		t.Fatalf("wrong curator assigned to typed group: got %s want %s", assignedCuratorID, item.ID)
 	}
 
 	publicCurators := readData[[]administration.GroupOption](t, f.request(http.MethodGet, "/curators", "", "", ""))
@@ -470,12 +470,13 @@ func TestAdminCreatesCuratorAndCuratorCanSignInByFullName(t *testing.T) {
 	}
 	dashboardData := readData[curator.Dashboard](t, dashboard)
 	if dashboardData.Statistics.StudentCount != 1 || len(dashboardData.Groups) != 1 ||
-		len(dashboardData.Groups[0].Students) != 1 || dashboardData.Groups[0].Students[0].FullName != "Новый студент" {
+		dashboardData.Groups[0].Name != "ИС-21" || len(dashboardData.Groups[0].Students) != 1 ||
+		dashboardData.Groups[0].Students[0].FullName != "Новый студент" {
 		t.Fatalf("student registered under curator FIO must appear in this curator's dashboard: %+v", dashboardData)
 	}
 
 	duplicate := f.request(http.MethodPost, "/admin/curators",
-		`{"fullName":"Иванов Иван Иванович","password":"another-curator-password"}`,
+		`{"fullName":"Иванов Иван Иванович","groupName":"ИС-21","password":"another-curator-password"}`,
 		f.adminCookie, f.adminCSRF)
 	if duplicate.Code != http.StatusConflict {
 		t.Fatalf("duplicate curator FIO must be rejected, got %d: %s", duplicate.Code, duplicate.Body.String())

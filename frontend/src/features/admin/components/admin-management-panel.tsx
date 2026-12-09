@@ -85,6 +85,7 @@ export function AdminManagementPanel() {
   const [editingOrganizationId, setEditingOrganizationId] = useState<string | null>(null);
   const [organizationDraft, setOrganizationDraft] = useState('');
   const [newCuratorFullName, setNewCuratorFullName] = useState('');
+  const [newCuratorGroupName, setNewCuratorGroupName] = useState('');
   const [newCuratorPassword, setNewCuratorPassword] = useState('');
 
   useEffect(() => {
@@ -181,6 +182,11 @@ export function AdminManagementPanel() {
       setError('Введите ФИО куратора длиной от 1 до 120 символов.');
       return;
     }
+    const groupName = newCuratorGroupName.trim();
+    if (!groupName || groupName.length > 120) {
+      setError('Введите название учебной группы длиной от 1 до 120 символов.');
+      return;
+    }
     if (newCuratorPassword.length < 12 || newCuratorPassword.length > 128) {
       setError('Пароль должен содержать от 12 до 128 символов.');
       return;
@@ -189,11 +195,12 @@ export function AdminManagementPanel() {
     setError(null);
     setNotice(null);
     try {
-      const created = await createAdminCurator(fullName, newCuratorPassword, token);
+      const created = await createAdminCurator(fullName, groupName, newCuratorPassword, token);
       setCurators((current) => [...current, created].sort((a, b) => a.fullName.localeCompare(b.fullName, 'ru')));
       setNewCuratorFullName('');
+      setNewCuratorGroupName('');
       setNewCuratorPassword('');
-      setNotice('Учётная запись куратора создана. Передайте ему ФИО и пароль для входа.');
+      setNotice('Куратор создан, учебная группа закреплена за ним. Передайте ему ФИО и пароль для входа.');
     } catch (requestError) {
       setError(getErrorMessage(requestError));
     } finally {
@@ -327,16 +334,23 @@ export function AdminManagementPanel() {
                 <CardTitle className="flex items-center gap-2 text-lg"><ShieldCheck className="size-5 text-primary" aria-hidden="true" /> Кураторы</CardTitle>
                 <Badge variant="secondary">{curators.length}</Badge>
               </div>
-              <CardDescription>Число студентов, закреплённых за каждым куратором.</CardDescription>
+              <CardDescription>ФИО, пароль для входа и учебная группа, которую администратор закрепляет за куратором.</CardDescription>
             </CardHeader>
             <CardContent className="space-y-4">
-              <form className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]" onSubmit={(event) => void createCurator(event)}>
+              <form className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_auto]" onSubmit={(event) => void createCurator(event)}>
                 <Input
                   aria-label="ФИО нового куратора"
-                  placeholder="Иванов Иван Иванович"
+                  placeholder="ФИО куратора"
                   maxLength={120}
                   value={newCuratorFullName}
                   onChange={(event) => setNewCuratorFullName(event.target.value)}
+                />
+                <Input
+                  aria-label="Название группы нового куратора"
+                  placeholder="Название группы, например ИС-21"
+                  maxLength={120}
+                  value={newCuratorGroupName}
+                  onChange={(event) => setNewCuratorGroupName(event.target.value)}
                 />
                 <Input
                   aria-label="Пароль нового куратора"
@@ -347,7 +361,7 @@ export function AdminManagementPanel() {
                   value={newCuratorPassword}
                   onChange={(event) => setNewCuratorPassword(event.target.value)}
                 />
-                <Button type="submit" className="shrink-0" disabled={busyAction !== null || !csrfToken || !newCuratorFullName.trim() || newCuratorPassword.length < 12}>
+                <Button type="submit" className="shrink-0" disabled={busyAction !== null || !csrfToken || !newCuratorFullName.trim() || !newCuratorGroupName.trim() || newCuratorPassword.length < 12}>
                   {busyAction === 'curator:create' ? <LoaderCircle className="mr-2 size-4 animate-spin" /> : <UserRound className="mr-2 size-4" />}
                   Добавить
                 </Button>
@@ -362,6 +376,7 @@ export function AdminManagementPanel() {
                         <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary"><UserRound className="size-4" aria-hidden="true" /></span>
                         <div className="min-w-0">
                           <p className="break-words text-sm font-semibold">{curator.fullName}</p>
+                          <p className="mt-1 text-xs text-muted-foreground">Группа: {curator.groupName || 'не назначена'}</p>
                         </div>
                       </div>
                       <Badge variant="secondary">{curator.studentCount} студентов</Badge>

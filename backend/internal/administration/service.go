@@ -98,8 +98,12 @@ func (s *Service) ListCurators(ctx context.Context, actorID string) ([]Curator, 
 	return s.repository.ListCurators(ctx, actorID)
 }
 
-func (s *Service) CreateCurator(ctx context.Context, actorID, fullName, password string) (Curator, error) {
+func (s *Service) CreateCurator(ctx context.Context, actorID, fullName, groupName, password string) (Curator, error) {
 	normalizedName, err := normalizeName(fullName, 120, "fullName")
+	if err != nil {
+		return Curator{}, err
+	}
+	normalizedGroupName, err := normalizeName(groupName, 120, "groupName")
 	if err != nil {
 		return Curator{}, err
 	}
@@ -113,7 +117,7 @@ func (s *Service) CreateCurator(ctx context.Context, actorID, fullName, password
 	if err != nil {
 		return Curator{}, fmt.Errorf("hash curator password: %w", err)
 	}
-	return s.repository.CreateCurator(ctx, actorID, normalizedName, passwordHash)
+	return s.repository.CreateCurator(ctx, actorID, normalizedName, normalizedGroupName, passwordHash)
 }
 
 func (s *Service) AssignCurator(ctx context.Context, actorID, groupID, curatorID string) (StudentGroup, error) {
