@@ -65,7 +65,7 @@ describe('CAMPUS pages', () => {
   it('renders coordinator organization information and event loading state', () => {
     const html = renderPage(createElement(OrganizerPage));
 
-    expect(html).toContain('Мои мероприятия');
+    expect(html).toContain('Управляйте своими мероприятиями');
     expect(html).toContain('Организация не назначена. Обратитесь к администратору.');
     expect(html).toContain('Загружаем доступные мероприятия');
     expect(html).toContain('Создать мероприятие');
