@@ -16,19 +16,19 @@ func (testHasher) VerifyPassword(password, hash string) (bool, error) {
 }
 
 type fakeRepository struct {
-	user         UserRecord
-	session      SessionRecord
-	emailExists  bool
-	createdRole  Role
-	createdGroup string
-	missingGroup       bool
-	invitePreview      OrganizerInvitePreview
-	inviteError        error
-	inviteTokenHash    []byte
-	inviteCreateError  error
-	createdOrganizer   User
-	csrfHash           []byte
-	revoked      bool
+	user              UserRecord
+	session           SessionRecord
+	emailExists       bool
+	createdRole       Role
+	createdGroup      string
+	missingGroup      bool
+	invitePreview     OrganizerInvitePreview
+	inviteError       error
+	inviteTokenHash   []byte
+	inviteCreateError error
+	createdOrganizer  User
+	csrfHash          []byte
+	revoked           bool
 }
 
 func (f *fakeRepository) CreateStudentWithSession(_ context.Context, fullName, group, email, passwordHash string, _ SessionToCreate) (User, error) {

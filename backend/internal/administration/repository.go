@@ -423,7 +423,6 @@ func (r *PostgresRepository) AssignOrganizerOrganization(ctx context.Context, ac
 	return item, nil
 }
 
-
 func (r *PostgresRepository) CreateOrganizerInvite(ctx context.Context, actorID, organizationID string, tokenHash []byte, expiresAt time.Time) (OrganizerInvite, error) {
 	tx, err := beginAdminTx(ctx, r.pool, actorID)
 	if err != nil {

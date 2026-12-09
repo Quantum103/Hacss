@@ -65,5 +65,5 @@ type OrganizerInvite struct {
 
 type CreatedOrganizerInvite struct {
 	Invite OrganizerInvite `json:"invite"`
-	Token  string           `json:"token"`
+	Token  string          `json:"token"`
 }
