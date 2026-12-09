@@ -125,7 +125,7 @@ func run() error {
 			ModerationHandler:     moderationHandler,
 			RegistrationsHandler:  registrationHandler,
 			AdministrationHandler: administrationHandler,
-			CuratorHandler:         curatorHandler,
+			CuratorHandler:        curatorHandler,
 		}),
 		ReadHeaderTimeout: cfg.HTTP.ReadTimeout,
 		ReadTimeout:       cfg.HTTP.ReadTimeout,

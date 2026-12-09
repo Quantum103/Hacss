@@ -613,7 +613,6 @@ func TestOrganizerInvitationConcurrentAcceptanceIsSingleUse(t *testing.T) {
 	}
 }
 
-
 func TestCuratorDashboardIsScopedToAssignedGroups(t *testing.T) {
 	f := newTestFixture(t)
 
