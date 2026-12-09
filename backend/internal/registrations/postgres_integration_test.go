@@ -567,7 +567,6 @@ func TestHTTPRegistrationCancellationAndRoleRestrictions(t *testing.T) {
 	}
 }
 
-
 func decodeCSVExport(t *testing.T, body []byte) [][]string {
 	t.Helper()
 	if !bytes.HasPrefix(body, []byte{0xEF, 0xBB, 0xBF}) {

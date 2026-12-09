@@ -64,7 +64,6 @@ func TestProtectFormulaSkipsLeadingWhitespaceAndControlCharacters(t *testing.T) 
 	}
 }
 
-
 func TestWriteCSVIncludesRequiredFieldsEmptyGroupAndUTCDate(t *testing.T) {
 	registeredAt := time.Date(2026, 12, 9, 13, 0, 0, 0, time.FixedZone("MSK", 3*60*60))
 	row := CSVRecord{
