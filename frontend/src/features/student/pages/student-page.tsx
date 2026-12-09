@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { Link } from 'react-router';
 import { CalendarDays, MapPin, Star } from 'lucide-react';
 import { ApiError } from '@/shared/api/errors';
@@ -115,7 +115,7 @@ function AttendanceFeedback({ registration, csrfToken, onChanged }: AttendanceFe
     }
   };
 
-  const saveReview = async (event: React.FormEvent<HTMLFormElement>) => {
+  const saveReview = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!csrfToken || savingReview || rating < 1 || rating > 5) return;
     setSavingReview(true);
