@@ -140,7 +140,10 @@ curl --fail --silent --show-error --cookie "$ORGANIZER_COOKIE" -D "$TMP_DIR/orga
 curl --fail --silent --show-error --cookie "$ADMIN_COOKIE" -D "$TMP_DIR/admin-csv.headers" \
   "$BASE_URL/api/v1/admin/events/$EVENT_ID/registrations/export.csv?status=active" -o "$TMP_DIR/admin.csv" || fail 'admin CSV export failed'
 grep -qi '^content-type: text/csv' "$TMP_DIR/organizer-csv.headers" || fail 'CSV content type is missing'
+grep -qi '^content-disposition: attachment;' "$TMP_DIR/organizer-csv.headers" || fail 'CSV attachment disposition is missing'
+grep -qi '^cache-control: no-store' "$TMP_DIR/organizer-csv.headers" || fail 'CSV no-store cache policy is missing'
 grep -q 'sep=;' "$TMP_DIR/organizer.csv" || fail 'Excel-compatible CSV separator marker is missing'
+grep -Eqi '<!doctype html|<html' "$TMP_DIR/organizer.csv" && fail 'Nginx returned HTML instead of a CSV file'
 grep -q "'=HYPERLINK" "$TMP_DIR/organizer.csv" || fail 'CSV formula injection prefix was not escaped'
 grep -q "'=HYPERLINK" "$TMP_DIR/admin.csv" || fail 'admin CSV formula injection prefix was not escaped'
 
@@ -149,7 +152,10 @@ curl --fail --silent --show-error --cookie "$STUDENT_COOKIE" -H "Origin: $ORIGIN
   -X DELETE "$BASE_URL/api/v1/events/$EVENT_ID/registrations/me" > "$TMP_DIR/registration-cancel.json" || fail 'student cancellation failed'
 [[ "$(jq -r '.data.status' "$TMP_DIR/registration-cancel.json")" == 'cancelled' ]] || fail 'registration did not become cancelled'
 curl --fail --silent --show-error --cookie "$STUDENT_COOKIE" "$BASE_URL/api/v1/me/registrations?status=cancelled" | jq -e --arg event "$EVENT_ID" '.data | any(.eventId == $event and .status == "cancelled")' >/dev/null || fail 'cancelled registration is missing from student history'
-curl --fail --silent --show-error --cookie "$ADMIN_COOKIE" "$BASE_URL/api/v1/admin/events/$EVENT_ID/registrations/export.csv?status=cancelled" -o "$TMP_DIR/cancelled.csv" || fail 'CSV export of cancelled registrations failed'
+curl --fail --silent --show-error --cookie "$ADMIN_COOKIE" -D "$TMP_DIR/cancelled-csv.headers" \
+  "$BASE_URL/api/v1/admin/events/$EVENT_ID/registrations/export.csv?status=cancelled" -o "$TMP_DIR/cancelled.csv" || fail 'CSV export of cancelled registrations failed'
+grep -qi '^content-type: text/csv' "$TMP_DIR/cancelled-csv.headers" || fail 'cancelled CSV content type is missing'
 grep -q 'sep=;' "$TMP_DIR/cancelled.csv" || fail 'cancelled CSV export is malformed'
+grep -q ';cancelled;' "$TMP_DIR/cancelled.csv" || fail 'cancelled CSV status filter returned no cancelled row'
 
 echo 'CAMPUS Docker Compose end-to-end smoke tests passed.'
