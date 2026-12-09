@@ -73,7 +73,7 @@ export function CuratorDashboardView({
             <Card className="mt-6 border-border/70">
               <CardContent className="flex flex-col gap-1 p-5 sm:p-6">
                 <h2 className="font-semibold">{dashboard.curator.fullName}</h2>
-                <p className="text-sm text-muted-foreground">{dashboard.curator.email}</p>
+                {dashboard.curator.email && <p className="text-sm text-muted-foreground">{dashboard.curator.email}</p>}
                 <p className="text-xs text-muted-foreground">
                   Аккаунт создан: {formatDate(dashboard.curator.createdAt)}
                 </p>

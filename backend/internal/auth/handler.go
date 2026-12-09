@@ -253,11 +253,11 @@ func (h *Handler) writeServiceError(w http.ResponseWriter, r *http.Request, err 
 	case errors.Is(err, ErrEmailAlreadyExists):
 		writeAuthError(w, r, http.StatusConflict, "email_already_exists", "An account with this email already exists.", nil)
 	case errors.Is(err, ErrStudentGroupNotFound):
-		writeAuthError(w, r, http.StatusUnprocessableEntity, "invalid_group", "Select an existing student group.", map[string]any{"fields": map[string]string{"group": "Select a group from the available list."}})
+		writeAuthError(w, r, http.StatusUnprocessableEntity, "invalid_group", "Select an existing curator.", map[string]any{"fields": map[string]string{"group": "Select a curator from the available list."}})
 	case errors.Is(err, ErrOrganizerInviteInvalid):
 		writeAuthError(w, r, http.StatusUnprocessableEntity, "invalid_invite", "This organizer invitation is invalid, expired, already used, or revoked.", nil)
 	case errors.Is(err, ErrInvalidCredentials):
-		writeAuthError(w, r, http.StatusUnauthorized, "invalid_credentials", "Email or password is incorrect.", nil)
+		writeAuthError(w, r, http.StatusUnauthorized, "invalid_credentials", "Email or curator full name and password are incorrect.", nil)
 	default:
 		writeAuthError(w, r, http.StatusInternalServerError, "internal_error", "An unexpected error occurred.", nil)
 	}

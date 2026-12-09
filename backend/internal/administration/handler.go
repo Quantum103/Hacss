@@ -20,7 +20,8 @@ func NewHandler(service *Service) (*Handler, error) {
 }
 
 func (h *Handler) MountRoutes(r chi.Router, authHandler *auth.Handler) {
-	r.Get("/groups", h.listPublicGroups)
+	r.Get("/groups", h.listPublicGroups) // Legacy endpoint retained for existing clients.
+	r.Get("/curators", h.listPublicCurators)
 	if authHandler == nil {
 		return
 	}
@@ -34,6 +35,7 @@ func (h *Handler) MountRoutes(r chi.Router, authHandler *auth.Handler) {
 		protected.Post("/admin/groups", authHandler.RequireCSRF(http.HandlerFunc(h.createGroup)).ServeHTTP)
 		protected.Patch("/admin/groups/{groupID}", authHandler.RequireCSRF(http.HandlerFunc(h.updateGroup)).ServeHTTP)
 		protected.Get("/admin/curators", h.listCurators)
+		protected.Post("/admin/curators", authHandler.RequireCSRF(http.HandlerFunc(h.createCurator)).ServeHTTP)
 		protected.Put("/admin/groups/{groupID}/curator", authHandler.RequireCSRF(http.HandlerFunc(h.assignCurator)).ServeHTTP)
 		protected.Delete("/admin/groups/{groupID}/curator", authHandler.RequireCSRF(http.HandlerFunc(h.removeCurator)).ServeHTTP)
 		protected.Get("/admin/organizers", h.listOrganizers)
@@ -46,6 +48,15 @@ func (h *Handler) MountRoutes(r chi.Router, authHandler *auth.Handler) {
 
 func (h *Handler) listPublicGroups(w http.ResponseWriter, r *http.Request) {
 	items, err := h.service.ListPublicGroups(r.Context())
+	if err != nil {
+		events.WriteError(w, r, err)
+		return
+	}
+	events.WriteJSON(w, http.StatusOK, map[string]any{"data": items})
+}
+
+func (h *Handler) listPublicCurators(w http.ResponseWriter, r *http.Request) {
+	items, err := h.service.ListPublicCurators(r.Context())
 	if err != nil {
 		events.WriteError(w, r, err)
 		return
@@ -161,6 +172,26 @@ func (h *Handler) updateGroup(w http.ResponseWriter, r *http.Request) {
 	events.WriteJSON(w, http.StatusOK, map[string]any{"data": item})
 }
 
+func (h *Handler) createCurator(w http.ResponseWriter, r *http.Request) {
+	actorID, ok := adminID(w, r)
+	if !ok {
+		return
+	}
+	var body createCuratorRequest
+	if err := events.DecodeJSON(w, r, &body); err != nil {
+		events.WriteError(w, r, err)
+		return
+	}
+	item, err := h.service.CreateCurator(r.Context(), actorID, body.FullName, body.Password)
+	if err != nil {
+		events.WriteError(w, r, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Pragma", "no-cache")
+	events.WriteJSON(w, http.StatusCreated, map[string]any{"data": item})
+}
+
 func (h *Handler) listCurators(w http.ResponseWriter, r *http.Request) {
 	actorID, ok := adminID(w, r)
 	if !ok {
@@ -273,6 +304,11 @@ type nameRequest struct {
 
 type curatorRequest struct {
 	CuratorID string `json:"curatorId"`
+}
+
+type createCuratorRequest struct {
+	FullName string `json:"fullName"`
+	Password string `json:"password"`
 }
 
 type organizationAssignmentRequest struct {

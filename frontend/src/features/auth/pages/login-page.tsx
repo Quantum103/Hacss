@@ -79,13 +79,13 @@ export function LoginPage() {
         <CardContent>
           <form className="grid gap-4" onSubmit={handleSubmit} noValidate>
             <div>
-              <label htmlFor="login-email" className="text-sm font-medium">Email</label>
+              <label htmlFor="login-email" className="text-sm font-medium">Email или ФИО куратора</label>
               <Input
                 id="login-email"
                 className="mt-1.5"
-                type="email"
+                type="text"
                 autoComplete="username"
-                placeholder="name@example.com"
+                placeholder="name@example.com или Иванов Иван Иванович"
                 value={values.email}
                 onChange={(event) => updateField('email', event.target.value)}
                 aria-invalid={Boolean(errors.email)}

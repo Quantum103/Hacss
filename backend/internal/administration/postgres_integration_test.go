@@ -97,6 +97,7 @@ func newTestFixture(t *testing.T) *testFixture {
 		"000001_initial_schema.up.sql",
 		"000002_add_student_group.up.sql",
 		"000003_add_role_foundation.up.sql",
+		"000004_curator_accounts.up.sql",
 	} {
 		raw, err := os.ReadFile(filepath.Join("..", "..", "migrations", name))
 		if err != nil {
@@ -321,8 +322,8 @@ func TestAdminOrganizationGroupAndCuratorManagement(t *testing.T) {
 		t.Fatalf("group curator assignment is missing: %+v", assignedGroup)
 	}
 	curators := readData[[]administration.Curator](t, f.request(http.MethodGet, "/admin/curators", "", f.adminCookie, ""))
-	if len(curators) != 1 || curators[0].AssignedGroupCount != 1 {
-		t.Fatalf("curator list must show assigned group counts: %+v", curators)
+	if len(curators) != 1 || curators[0].StudentCount != 1 {
+		t.Fatalf("curator list must show student counts: %+v", curators)
 	}
 
 	studentAsCurator := f.request(http.MethodPut, "/admin/groups/"+group.ID+"/curator",
@@ -377,8 +378,108 @@ func TestAdminOrganizationGroupAndCuratorManagement(t *testing.T) {
 		t.Fatal("renamed group disappeared from admin list")
 	}
 	curators = readData[[]administration.Curator](t, f.request(http.MethodGet, "/admin/curators", "", f.adminCookie, ""))
-	if len(curators) != 1 || curators[0].AssignedGroupCount != 0 {
-		t.Fatalf("curator assignment count was not updated after removal: %+v", curators)
+	if len(curators) != 1 || curators[0].StudentCount != 0 {
+		t.Fatalf("curator student count was not updated after removal: %+v", curators)
+	}
+}
+
+
+func TestAdminCreatesCuratorAndCuratorCanSignInByFullName(t *testing.T) {
+	f := newTestFixture(t)
+	password := "curator-password-123"
+
+	created := f.request(http.MethodPost, "/admin/curators",
+		`{"fullName":"  Иванов Иван Иванович  ","password":"`+password+`"}`,
+		f.adminCookie, f.adminCSRF)
+	if created.Code != http.StatusCreated {
+		t.Fatalf("create curator: expected 201, got %d: %s", created.Code, created.Body.String())
+	}
+	if strings.Contains(created.Body.String(), password) {
+		t.Fatal("curator creation response must not expose the plaintext password")
+	}
+	item := readData[administration.Curator](t, created)
+	if item.ID == "" || item.FullName != "Иванов Иван Иванович" || item.StudentCount != 0 {
+		t.Fatalf("unexpected curator account response: %+v", item)
+	}
+
+	var role, passwordHash, email string
+	if err := f.pool.QueryRow(context.Background(),
+		"SELECT role,password_hash,email FROM users WHERE id=$1", item.ID,
+	).Scan(&role, &passwordHash, &email); err != nil {
+		t.Fatal(err)
+	}
+	if role != "curator" || !strings.HasPrefix(passwordHash, "$argon2id$") || !strings.HasSuffix(email, "@campus.invalid") {
+		t.Fatalf("curator credentials were not stored safely: role=%q hashPrefix=%q email=%q", role, passwordHash[:min(len(passwordHash), 12)], email)
+	}
+
+	var groupID string
+	if err := f.pool.QueryRow(context.Background(),
+		"SELECT id::text FROM student_groups WHERE lower(name)=lower($1)", item.FullName,
+	).Scan(&groupID); err != nil {
+		t.Fatalf("curator FIO must become the matching student selection: %v", err)
+	}
+	var assignedCuratorID string
+	if err := f.pool.QueryRow(context.Background(),
+		"SELECT curator_id::text FROM curator_group_assignments WHERE student_group_id=$1", groupID,
+	).Scan(&assignedCuratorID); err != nil {
+		t.Fatalf("curator must be automatically assigned to the matching FIO: %v", err)
+	}
+	if assignedCuratorID != item.ID {
+		t.Fatalf("wrong curator assigned to FIO group: got %s want %s", assignedCuratorID, item.ID)
+	}
+
+	publicCurators := readData[[]administration.GroupOption](t, f.request(http.MethodGet, "/curators", "", "", ""))
+	found := false
+	for _, option := range publicCurators {
+		if option.ID == groupID && option.Name == item.FullName {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("public registration list must expose the curator's full name: %+v", publicCurators)
+	}
+
+	login := f.request(http.MethodPost, "/auth/login",
+		`{"email":"ИВАНОВ ИВАН ИВАНОВИЧ","password":"`+password+`"}`, "", "")
+	if login.Code != http.StatusOK {
+		t.Fatalf("curator must sign in using full name and admin-set password: %d %s", login.Code, login.Body.String())
+	}
+	var curatorCookie string
+	for _, cookie := range login.Result().Cookies() {
+		if cookie.Name == "campus_session" {
+			curatorCookie = cookie.Value
+		}
+	}
+	if curatorCookie == "" {
+		t.Fatal("successful curator login must establish a session cookie")
+	}
+
+	dashboard := f.request(http.MethodGet, "/curator/dashboard", "", curatorCookie, "")
+	if dashboard.Code != http.StatusOK {
+		t.Fatalf("new curator session must open the curator dashboard: %d %s", dashboard.Code, dashboard.Body.String())
+	}
+
+	studentRegistration := f.request(http.MethodPost, "/auth/register",
+		`{"fullName":"Новый студент","group":"`+item.FullName+`","email":"new-curator-student@example.test","password":"student-password-123"}`,
+		"", "")
+	if studentRegistration.Code != http.StatusCreated {
+		t.Fatalf("student must be able to register by selecting the curator FIO: %d %s", studentRegistration.Code, studentRegistration.Body.String())
+	}
+	dashboard = f.request(http.MethodGet, "/curator/dashboard", "", curatorCookie, "")
+	if dashboard.Code != http.StatusOK {
+		t.Fatalf("curator dashboard after student registration: %d %s", dashboard.Code, dashboard.Body.String())
+	}
+	dashboardData := readData[curator.Dashboard](t, dashboard)
+	if dashboardData.Statistics.StudentCount != 1 || len(dashboardData.Groups) != 1 ||
+		len(dashboardData.Groups[0].Students) != 1 || dashboardData.Groups[0].Students[0].FullName != "Новый студент" {
+		t.Fatalf("student registered under curator FIO must appear in this curator's dashboard: %+v", dashboardData)
+	}
+
+	duplicate := f.request(http.MethodPost, "/admin/curators",
+		`{"fullName":"Иванов Иван Иванович","password":"another-curator-password"}`,
+		f.adminCookie, f.adminCSRF)
+	if duplicate.Code != http.StatusConflict {
+		t.Fatalf("duplicate curator FIO must be rejected, got %d: %s", duplicate.Code, duplicate.Body.String())
 	}
 }
 

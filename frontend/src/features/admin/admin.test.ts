@@ -9,6 +9,7 @@ import {
   assignAdminGroupCurator,
   assignAdminOrganizerOrganization,
   createAdminGroup,
+  createAdminCurator,
   createAdminOrganization,
   listAdminCurators,
   listAdminGroups,
@@ -161,6 +162,27 @@ describe('admin dictionary management API', () => {
     expect(new Headers(updateOptions.headers).get('X-CSRF-Token')).toBe('csrf-current');
   });
 
+  it('creates a curator account with the administrator-provided full name and password', async () => {
+    const curator = {
+      id: 'curator-1',
+      fullName: 'Иванов Иван Иванович',
+      studentCount: 0,
+      createdAt: '2026-12-01T10:00:00Z',
+    };
+    const fetchMock = vi.fn().mockResolvedValue(success(curator));
+    vi.stubGlobal('fetch', fetchMock);
+
+    expect(await createAdminCurator(' Иванов Иван Иванович ', 'strong-curator-password', 'csrf-current')).toEqual(curator);
+    expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/v1/admin/curators');
+    const options = fetchMock.mock.calls[0]?.[1] as RequestInit;
+    expect(options.method).toBe('POST');
+    expect(JSON.parse(String(options.body))).toEqual({
+      fullName: 'Иванов Иван Иванович',
+      password: 'strong-curator-password',
+    });
+    expect(new Headers(options.headers).get('X-CSRF-Token')).toBe('csrf-current');
+  });
+
   it('creates and renames groups with the existing name DTO', async () => {
     const group = { id: 'group-1', name: 'IS-21', studentCount: 14, curator: null, createdAt: '2026-12-01T10:00:00Z', updatedAt: '2026-12-01T10:00:00Z' };
     const renamed = { ...group, name: 'IS-22' };
@@ -253,6 +275,7 @@ describe('admin dictionary management API', () => {
     await expect(createAdminOrganization('North Campus', '')).rejects.toThrow('CSRF-токен отсутствует');
     await expect(updateAdminOrganization('org-1', 'Central Campus', '')).rejects.toThrow('CSRF-токен отсутствует');
     await expect(createAdminGroup('IS-21', '')).rejects.toThrow('CSRF-токен отсутствует');
+    await expect(createAdminCurator('Иванов Иван Иванович', 'strong-curator-password', '')).rejects.toThrow('CSRF-токен отсутствует');
     await expect(assignAdminGroupCurator('group-1', 'curator-1', '')).rejects.toThrow('CSRF-токен отсутствует');
     await expect(removeAdminGroupCurator('group-1', '')).rejects.toThrow('CSRF-токен отсутствует');
     await expect(assignAdminOrganizerOrganization('organizer-1', 'org-1', '')).rejects.toThrow('CSRF-токен отсутствует');

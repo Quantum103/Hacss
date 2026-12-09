@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 )
@@ -44,7 +45,7 @@ func (f *fakeRepository) CreateStudentWithSession(_ context.Context, fullName, g
 	return User{ID: "user-1", Email: email, FullName: fullName, Group: &g, Role: RoleStudent, CreatedAt: time.Now()}, nil
 }
 func (f *fakeRepository) FindUserByEmail(_ context.Context, email string) (UserRecord, error) {
-	if f.user.Email != email {
+	if f.user.Email != email && !(f.user.Role == RoleCurator && strings.EqualFold(f.user.FullName, email)) {
 		return UserRecord{}, ErrNotFound
 	}
 	return f.user, nil
@@ -141,6 +142,21 @@ func TestLoginUsesSameCredentialFailureForUnknownAndWrongPassword(t *testing.T) 
 		t.Fatalf("credential failures differ: unknown=%v wrong=%v", unknown, wrong)
 	}
 }
+func TestCuratorCanLoginUsingFullNameAndPassword(t *testing.T) {
+	repo := &fakeRepository{user: UserRecord{
+		User: User{ID: "curator-1", FullName: "Иван Иванов", Role: RoleCurator},
+		PasswordHash: "hash:curator-password",
+	}}
+	s := newTestService(t, repo)
+	result, err := s.Login(context.Background(), LoginInput{Email: "  иВАН иВАНОВ ", Password: "curator-password"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.User.Role != RoleCurator || result.User.FullName != "Иван Иванов" || result.Token == "" {
+		t.Fatalf("unexpected curator login result: %+v", result)
+	}
+}
+
 func TestPrivilegedUserAllowsOrganizerCuratorOrAdmin(t *testing.T) {
 	repo := &fakeRepository{}
 	s := newTestService(t, repo)

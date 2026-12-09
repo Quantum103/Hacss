@@ -65,7 +65,7 @@ export function authErrorMessage(error: unknown): string {
     case 'rate_limited':
       return 'Слишком много попыток. Пожалуйста, попробуйте позже.';
     case 'invalid_credentials':
-      return 'Неверный email или пароль.';
+      return 'Неверный email/ФИО куратора или пароль.';
     case 'email_already_exists':
       return 'Аккаунт с таким email уже существует.';
     case 'validation_error':

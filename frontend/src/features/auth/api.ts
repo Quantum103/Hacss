@@ -6,7 +6,7 @@ export type StudentGroupOption = {
 };
 
 export async function listStudentGroups(signal?: AbortSignal): Promise<StudentGroupOption[]> {
-  const response = await apiRequest<StudentGroupOption[]>('/groups', { signal });
+  const response = await apiRequest<StudentGroupOption[]>('/curators', { signal });
   return response?.data ?? [];
 }
 

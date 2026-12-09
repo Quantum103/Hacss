@@ -39,7 +39,7 @@ describe('registration validation', () => {
     expect(validateRegistration({
       ...validRegistration,
       fullName: 'Я'.repeat(121),
-      group: 'А'.repeat(65),
+      group: 'А'.repeat(121),
       password: 'x'.repeat(11),
       passwordConfirmation: 'x'.repeat(11),
     })).toMatchObject({

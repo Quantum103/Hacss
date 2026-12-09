@@ -1,5 +1,0 @@
-DROP TABLE IF EXISTS moderation_logs;
-DROP TABLE IF EXISTS registrations;
-DROP TABLE IF EXISTS events;
-DROP TABLE IF EXISTS sessions;
-DROP TABLE IF EXISTS users;

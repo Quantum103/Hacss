@@ -136,7 +136,7 @@ export function RegisterPage() {
             </div>
 
             <div>
-              <label htmlFor="register-group" className="text-sm font-medium">Группа</label>
+              <label htmlFor="register-group" className="text-sm font-medium">Куратор</label>
               <select
                 id="register-group"
                 className="mt-1.5 flex h-11 w-full rounded-xl border border-input bg-background px-3.5 py-2 text-sm shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
@@ -147,10 +147,10 @@ export function RegisterPage() {
                 disabled={submitting || groupsLoading || groups.length === 0}
                 required
               >
-                <option value="" disabled>Выберите учебную группу</option>
+                <option value="" disabled>Выберите куратора</option>
                 {groups.map((group) => <option key={group.id} value={group.name}>{group.name}</option>)}
               </select>
-              {groupsLoading && <p className="mt-1 text-xs text-muted-foreground">Загружаем список учебных групп…</p>}
+              {groupsLoading && <p className="mt-1 text-xs text-muted-foreground">Загружаем список кураторов…</p>}
               {groupsError && (
                 <div className="mt-1 flex items-center justify-between gap-3 text-xs text-destructive" role="alert">
                   <span>{groupsError}</span>
@@ -160,7 +160,7 @@ export function RegisterPage() {
                 </div>
               )}
               {!groupsLoading && !groupsError && groups.length === 0 && (
-                <p className="mt-1 text-xs text-muted-foreground">Администратор ещё не добавил учебные группы.</p>
+                <p className="mt-1 text-xs text-muted-foreground">Администратор ещё не добавил кураторов.</p>
               )}
               {errors.group && <p id="register-group-error" className="mt-1 text-xs text-destructive" role="alert">{errors.group}</p>}
             </div>

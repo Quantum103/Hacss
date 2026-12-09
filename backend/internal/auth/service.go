@@ -41,8 +41,8 @@ func (s *Service) Register(ctx context.Context, input RegisterInput) (SessionRes
 	if n := utf8.RuneCountInString(fullName); n < 1 || n > 120 {
 		fields["fullName"] = "Full name must contain 1–120 characters."
 	}
-	if n := utf8.RuneCountInString(group); n < 1 || n > 64 {
-		fields["group"] = "Group must contain 1–64 characters."
+	if n := utf8.RuneCountInString(group); n < 1 || n > 120 {
+		fields["group"] = "Curator name must contain 1–120 characters."
 	}
 	if emailErr != nil {
 		fields["email"] = "Invalid email address."
@@ -134,11 +134,13 @@ func hashOrganizerInviteToken(rawToken string) ([]byte, error) {
 }
 
 func (s *Service) Login(ctx context.Context, input LoginInput) (SessionResult, error) {
-	email, err := normalizeEmail(input.Email)
-	if err != nil || input.Password == "" || utf8.RuneCountInString(input.Password) > 128 {
+	identifier := strings.ToLower(strings.TrimSpace(input.Email))
+	identifierLength := utf8.RuneCountInString(identifier)
+	if identifierLength < 1 || identifierLength > 254 || strings.ContainsAny(identifier, "\r\n\t") ||
+		input.Password == "" || utf8.RuneCountInString(input.Password) > 128 {
 		return SessionResult{}, ErrInvalidCredentials
 	}
-	record, err := s.repository.FindUserByEmail(ctx, email)
+	record, err := s.repository.FindUserByEmail(ctx, identifier)
 	if errors.Is(err, ErrNotFound) {
 		_, _ = s.hasher.VerifyPassword(input.Password, s.dummyHash)
 		return SessionResult{}, ErrInvalidCredentials

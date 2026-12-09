@@ -33,8 +33,8 @@ export function validateRegistration(
   if (characterCount(fullName) < 1 || characterCount(fullName) > 120) {
     errors.fullName = 'Введите ФИО длиной от 1 до 120 символов.';
   }
-  if (characterCount(group) < 1 || characterCount(group) > 64) {
-    errors.group = 'Укажите группу длиной от 1 до 64 символов.';
+  if (characterCount(group) < 1 || characterCount(group) > 120) {
+    errors.group = 'Выберите куратора из списка.';
   }
   if (!isValidEmail(email)) {
     errors.email = 'Введите корректный email.';
@@ -54,8 +54,9 @@ export function validateRegistration(
 
 export function validateLogin(values: LoginValues): FieldErrors<LoginField> {
   const errors: FieldErrors<LoginField> = {};
-  if (!isValidEmail(values.email.trim())) {
-    errors.email = 'Введите корректный email.';
+  const identifier = values.email.trim();
+  if (!identifier || (!isValidEmail(identifier) && characterCount(identifier) > 120)) {
+    errors.email = 'Введите email или ФИО куратора.';
   }
   if (values.password.length === 0) {
     errors.password = 'Введите пароль.';

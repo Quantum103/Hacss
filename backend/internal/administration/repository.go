@@ -15,6 +15,7 @@ import (
 
 type Repository interface {
 	ListPublicGroups(context.Context) ([]GroupOption, error)
+	ListPublicCurators(context.Context) ([]GroupOption, error)
 	ListOrganizations(context.Context, string) ([]Organization, error)
 	CreateOrganization(context.Context, string, string) (Organization, error)
 	UpdateOrganization(context.Context, string, string, string) (Organization, error)
@@ -22,6 +23,7 @@ type Repository interface {
 	CreateGroup(context.Context, string, string) (StudentGroup, error)
 	UpdateGroup(context.Context, string, string, string) (StudentGroup, error)
 	ListCurators(context.Context, string) ([]Curator, error)
+	CreateCurator(context.Context, string, string, string) (Curator, error)
 	AssignCurator(context.Context, string, string, string) (StudentGroup, error)
 	RemoveCurator(context.Context, string, string) error
 	ListOrganizers(context.Context, string) ([]Organizer, error)
@@ -85,6 +87,30 @@ func (r *PostgresRepository) ListPublicGroups(ctx context.Context) ([]GroupOptio
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("iterate public student groups: %w", err)
+	}
+	return items, nil
+}
+
+func (r *PostgresRepository) ListPublicCurators(ctx context.Context) ([]GroupOption, error) {
+	rows, err := r.pool.Query(ctx,
+		"SELECT g.id::text,c.full_name FROM student_groups g "+
+			"JOIN curator_group_assignments a ON a.student_group_id=g.id "+
+			"JOIN users c ON c.id=a.curator_id AND c.role='curator' "+
+			"WHERE lower(g.name)=lower(btrim(c.full_name)) ORDER BY lower(c.full_name),c.id")
+	if err != nil {
+		return nil, fmt.Errorf("list public curators: %w", err)
+	}
+	defer rows.Close()
+	items := make([]GroupOption, 0)
+	for rows.Next() {
+		var item GroupOption
+		if err := rows.Scan(&item.ID, &item.Name); err != nil {
+			return nil, fmt.Errorf("scan public curator: %w", err)
+		}
+		items = append(items, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate public curators: %w", err)
 	}
 	return items, nil
 }
@@ -168,7 +194,7 @@ func (r *PostgresRepository) ListGroups(ctx context.Context, actorID string) ([]
 	}
 	rows, err := r.pool.Query(ctx,
 		"SELECT g.id::text,g.name,COUNT(DISTINCT s.id)::int,"+
-			"c.id::text,c.full_name,c.email,g.created_at,g.updated_at "+
+			"c.id::text,c.full_name,CASE WHEN c.email LIKE '%@campus.invalid' THEN '' ELSE c.email END,g.created_at,g.updated_at "+
 			"FROM student_groups g "+
 			"LEFT JOIN users s ON s.student_group_id=g.id AND s.role='student' "+
 			"LEFT JOIN curator_group_assignments a ON a.student_group_id=g.id "+
@@ -252,8 +278,10 @@ func (r *PostgresRepository) ListCurators(ctx context.Context, actorID string) (
 		return nil, err
 	}
 	rows, err := r.pool.Query(ctx,
-		"SELECT u.id::text,u.full_name,u.email,COUNT(a.student_group_id)::int,u.created_at "+
-			"FROM users u LEFT JOIN curator_group_assignments a ON a.curator_id=u.id "+
+		"SELECT u.id::text,u.full_name,COUNT(DISTINCT s.id)::int,u.created_at "+
+			"FROM users u "+
+			"LEFT JOIN curator_group_assignments a ON a.curator_id=u.id "+
+			"LEFT JOIN users s ON s.student_group_id=a.student_group_id AND s.role='student' "+
 			"WHERE u.role='curator' GROUP BY u.id ORDER BY lower(u.full_name),u.id")
 	if err != nil {
 		return nil, fmt.Errorf("list curators: %w", err)
@@ -262,7 +290,7 @@ func (r *PostgresRepository) ListCurators(ctx context.Context, actorID string) (
 	items := make([]Curator, 0)
 	for rows.Next() {
 		var item Curator
-		if err := rows.Scan(&item.ID, &item.FullName, &item.Email, &item.AssignedGroupCount, &item.CreatedAt); err != nil {
+		if err := rows.Scan(&item.ID, &item.FullName, &item.StudentCount, &item.CreatedAt); err != nil {
 			return nil, fmt.Errorf("scan curator: %w", err)
 		}
 		items = append(items, item)
@@ -271,6 +299,61 @@ func (r *PostgresRepository) ListCurators(ctx context.Context, actorID string) (
 		return nil, fmt.Errorf("iterate curators: %w", err)
 	}
 	return items, nil
+}
+
+func (r *PostgresRepository) CreateCurator(ctx context.Context, actorID, fullName, passwordHash string) (Curator, error) {
+	tx, err := beginAdminTx(ctx, r.pool, actorID)
+	if err != nil {
+		return Curator{}, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var item Curator
+	err = tx.QueryRow(ctx,
+		"INSERT INTO users (full_name,student_group,student_group_id,email,password_hash,role) "+
+			"VALUES ($1,NULL,NULL,concat('curator+',gen_random_uuid()::text,'@campus.invalid'),$2,'curator') "+
+			"RETURNING id::text,full_name,created_at",
+		fullName, passwordHash,
+	).Scan(&item.ID, &item.FullName, &item.CreatedAt)
+	if err != nil {
+		return Curator{}, translateWriteError(err, "users_curator_full_name_unique", "curator_already_exists")
+	}
+
+	var groupID string
+	err = tx.QueryRow(ctx,
+		"INSERT INTO student_groups (name) VALUES ($1) ON CONFLICT DO NOTHING RETURNING id::text",
+		fullName,
+	).Scan(&groupID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		err = tx.QueryRow(ctx, "SELECT id::text FROM student_groups WHERE lower(name)=lower($1) FOR UPDATE", fullName).Scan(&groupID)
+	}
+	if err != nil {
+		return Curator{}, fmt.Errorf("create or find curator group: %w", err)
+	}
+
+	if _, err := tx.Exec(ctx,
+		"INSERT INTO curator_group_assignments (curator_id,student_group_id,assigned_by_admin_id) "+
+			"VALUES ($1,$2,$3) ON CONFLICT (student_group_id) DO NOTHING",
+		item.ID, groupID, actorID,
+	); err != nil {
+		return Curator{}, fmt.Errorf("assign curator to own-name group: %w", err)
+	}
+	var assignedCuratorID string
+	if err := tx.QueryRow(ctx,
+		"SELECT curator_id::text FROM curator_group_assignments WHERE student_group_id=$1",
+		groupID,
+	).Scan(&assignedCuratorID); err != nil {
+		return Curator{}, fmt.Errorf("verify curator group assignment: %w", err)
+	}
+	if assignedCuratorID != item.ID {
+		return Curator{}, events.NewAPIError(http.StatusConflict, "curator_group_conflict", "A group with this name is already assigned to another curator.", nil)
+	}
+
+	item.StudentCount = 0
+	if err := tx.Commit(ctx); err != nil {
+		return Curator{}, fmt.Errorf("commit curator creation: %w", err)
+	}
+	return item, nil
 }
 
 func (r *PostgresRepository) AssignCurator(ctx context.Context, actorID, groupID, curatorID string) (StudentGroup, error) {
@@ -336,7 +419,7 @@ func scanGroupWithCurator(ctx context.Context, tx pgx.Tx, groupID string) (Stude
 	var item StudentGroup
 	var curatorID, curatorName, curatorEmail *string
 	err := tx.QueryRow(ctx,
-		"SELECT g.id::text,g.name,COUNT(DISTINCT s.id)::int,c.id::text,c.full_name,c.email,g.created_at,g.updated_at "+
+		"SELECT g.id::text,g.name,COUNT(DISTINCT s.id)::int,c.id::text,c.full_name,CASE WHEN c.email LIKE '%@campus.invalid' THEN '' ELSE c.email END,g.created_at,g.updated_at "+
 			"FROM student_groups g "+
 			"LEFT JOIN users s ON s.student_group_id=g.id AND s.role='student' "+
 			"LEFT JOIN curator_group_assignments a ON a.student_group_id=g.id "+
