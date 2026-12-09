@@ -42,7 +42,7 @@ func (s *Service) Register(ctx context.Context, input RegisterInput) (SessionRes
 		fields["fullName"] = "Full name must contain 1–120 characters."
 	}
 	if n := utf8.RuneCountInString(group); n < 1 || n > 120 {
-		fields["group"] = "Curator name must contain 1–120 characters."
+		fields["group"] = "Group name must contain 1–120 characters."
 	}
 	if emailErr != nil {
 		fields["email"] = "Invalid email address."
