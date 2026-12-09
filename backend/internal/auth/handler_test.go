@@ -220,7 +220,6 @@ func TestLogoutRequiresCSRFAndRevokesSession(t *testing.T) {
 	}
 }
 
-
 func TestRequireAssignedOrganization(t *testing.T) {
 	h, _ := testHTTPHandler(t)
 	next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

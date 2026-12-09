@@ -29,13 +29,13 @@ import (
 )
 
 type registrationFixture struct {
-	pool	*pgxpool.Pool
-	adminID	string
-	organizerID	string
-	otherOrganizerID	string
-	unassignedOrganizerID	string
-	studentID	string
-	otherStudentID	string
+	pool                  *pgxpool.Pool
+	adminID               string
+	organizerID           string
+	otherOrganizerID      string
+	unassignedOrganizerID string
+	studentID             string
+	otherStudentID        string
 }
 
 func newRegistrationFixture(t *testing.T) *registrationFixture {
