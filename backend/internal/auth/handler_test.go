@@ -219,3 +219,51 @@ func TestLogoutRequiresCSRFAndRevokesSession(t *testing.T) {
 		t.Fatalf("revoked session remained usable: %v", err)
 	}
 }
+
+
+func TestRequireAssignedOrganization(t *testing.T) {
+	h, _ := testHTTPHandler(t)
+	next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	})
+
+	t.Run("rejects organizer without organization", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/organizer/events", nil)
+		principal := Principal{User: User{ID: "organizer-1", Role: RoleOrganizer}}
+		req = req.WithContext(context.WithValue(req.Context(), principalContextKey, principal))
+		rec := httptest.NewRecorder()
+
+		h.RequireAssignedOrganization(next).ServeHTTP(rec, req)
+
+		if rec.Code != http.StatusForbidden || !bytes.Contains(rec.Body.Bytes(), []byte("organization_required")) {
+			t.Fatalf("unassigned organizer must receive 403 organization_required, got %d: %s", rec.Code, rec.Body.String())
+		}
+	})
+
+	t.Run("allows organizer assigned by administrator", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/organizer/events", nil)
+		organizationID := "organization-1"
+		principal := Principal{User: User{
+			ID: "organizer-1", Role: RoleOrganizer, OrganizationID: &organizationID,
+		}}
+		req = req.WithContext(context.WithValue(req.Context(), principalContextKey, principal))
+		rec := httptest.NewRecorder()
+
+		h.RequireAssignedOrganization(next).ServeHTTP(rec, req)
+
+		if rec.Code != http.StatusNoContent {
+			t.Fatalf("assigned organizer should pass organization guard, got %d", rec.Code)
+		}
+	})
+
+	t.Run("rejects missing principal", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/organizer/events", nil)
+		rec := httptest.NewRecorder()
+
+		h.RequireAssignedOrganization(next).ServeHTTP(rec, req)
+
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("missing principal must receive 401, got %d", rec.Code)
+		}
+	})
+}

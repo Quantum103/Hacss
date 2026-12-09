@@ -42,6 +42,7 @@ func (h *Handler) MountRoutes(r chi.Router, authHandler *auth.Handler) {
 	r.Group(func(organizer chi.Router) {
 		organizer.Use(authHandler.Authentication)
 		organizer.Use(authHandler.RequireRoles(auth.RoleOrganizer))
+		organizer.Use(authHandler.RequireAssignedOrganization)
 		organizer.Get("/organizer/events/{eventID}/registrations", h.listOrganizerParticipants)
 		organizer.Get("/organizer/events/{eventID}/registrations/export.csv", h.exportOrganizerParticipants)
 	})

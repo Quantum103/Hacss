@@ -32,6 +32,7 @@ func (h *Handler) MountRoutes(r chi.Router, authHandler *auth.Handler) {
 	r.Group(func(protected chi.Router) {
 		protected.Use(authHandler.Authentication)
 		protected.Use(authHandler.RequireRoles(auth.RoleOrganizer))
+		protected.Use(authHandler.RequireAssignedOrganization)
 		protected.Get("/organizer/events", h.organizerList)
 		protected.Post("/organizer/events", authHandler.RequireCSRF(http.HandlerFunc(h.organizerCreate)).ServeHTTP)
 		protected.Get("/organizer/events/{eventID}", h.organizerGet)

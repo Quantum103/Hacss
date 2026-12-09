@@ -29,11 +29,12 @@ import (
 )
 
 type fixture struct {
-	pool      *pgxpool.Pool
-	organizer string
-	other     string
-	admin     string
-	student   string
+	pool       *pgxpool.Pool
+	organizer  string
+	other      string
+	unassigned string
+	admin      string
+	student    string
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -100,8 +101,22 @@ func newFixture(t *testing.T) *fixture {
 	f := &fixture{pool: pool}
 	f.organizer = f.addUser(t, "Owner", "organizer@example.test", "organizer")
 	f.other = f.addUser(t, "Other", "other@example.test", "organizer")
+	f.unassigned = f.addUser(t, "Unassigned", "unassigned@example.test", "organizer")
 	f.admin = f.addUser(t, "Admin", "admin@example.test", "admin")
 	f.student = f.addUser(t, "Student", "student@example.test", "student")
+	var organizationID string
+	if err := pool.QueryRow(context.Background(),
+		"INSERT INTO organizations (name) VALUES ('Events integration organization') RETURNING id::text",
+	).Scan(&organizationID); err != nil {
+		t.Fatal(err)
+	}
+	// Both coordinators intentionally share one organization. Organization assignment
+	// enables coordinator operations but must not broaden event ownership.
+	for _, organizerID := range []string{f.organizer, f.other} {
+		if _, err := pool.Exec(context.Background(), "UPDATE users SET organization_id=$2 WHERE id=$1", organizerID, organizationID); err != nil {
+			t.Fatal(err)
+		}
+	}
 
 	t.Cleanup(func() {
 		pool.Close()
@@ -569,6 +584,7 @@ func TestHTTPAuthenticationRBACAndCSRFUseExistingAuthMiddleware(t *testing.T) {
 
 	studentCookie, studentCSRF := createSession(t, f, f.student)
 	organizerCookie, organizerCSRF := createSession(t, f, f.organizer)
+	unassignedCookie, unassignedCSRF := createSession(t, f, f.unassigned)
 	adminCookie, adminCSRF := createSession(t, f, f.admin)
 
 	request := func(method, path string, body []byte, cookie, csrf string, withOrigin bool) *httptest.ResponseRecorder {
@@ -625,6 +641,26 @@ func TestHTTPAuthenticationRBACAndCSRFUseExistingAuthMiddleware(t *testing.T) {
 	status := data["status"].(string)
 	if status != "draft" || !events.IsUUID(eventID) {
 		t.Fatalf("unexpected create response: %+v", createResponse)
+	}
+
+	unassignedChecks := []struct {
+		method string
+		path   string
+		body   []byte
+		csrf   string
+	}{
+		{method: http.MethodGet, path: "/api/v1/organizer/events"},
+		{method: http.MethodPost, path: "/api/v1/organizer/events", body: body, csrf: unassignedCSRF},
+		{method: http.MethodGet, path: "/api/v1/organizer/events/" + eventID},
+		{method: http.MethodPatch, path: "/api/v1/organizer/events/" + eventID, body: []byte(`{"title":"Unauthorized change"}`), csrf: unassignedCSRF},
+		{method: http.MethodPost, path: "/api/v1/organizer/events/" + eventID + "/submit", csrf: unassignedCSRF},
+	}
+	for _, check := range unassignedChecks {
+		if got := request(check.method, check.path, check.body, unassignedCookie, check.csrf, check.csrf != ""); got.Code != http.StatusForbidden ||
+			!strings.Contains(got.Body.String(), "organization_required") {
+			t.Errorf("unassigned coordinator %s %s must receive 403 organization_required, got %d: %s",
+				check.method, check.path, got.Code, got.Body.String())
+		}
 	}
 
 	unsafeBody := bytes.Replace(body, []byte("\"capacity\":null"), []byte("\"capacity\":null,\"status\":\"approved\",\"organizerId\":\"00000000-0000-4000-8000-000000000001\""), 1)
