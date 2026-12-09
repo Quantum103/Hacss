@@ -38,10 +38,10 @@ func (r *PostgresRepository) CreateStudentWithSession(ctx context.Context, fullN
 	var groupID, canonicalGroup string
 	err = tx.QueryRow(ctx,
 		"SELECT g.id::text,g.name FROM student_groups g "+
-			"LEFT JOIN curator_group_assignments a ON a.student_group_id=g.id "+
-			"LEFT JOIN users c ON c.id=a.curator_id AND c.role='curator' "+
-			"WHERE lower(g.name)=lower($1) OR lower(c.full_name)=lower($1) "+
-			"ORDER BY CASE WHEN lower(c.full_name)=lower($1) THEN 0 ELSE 1 END,g.id LIMIT 1",
+			"JOIN curator_group_assignments a ON a.student_group_id=g.id "+
+			"JOIN users c ON c.id=a.curator_id AND c.role='curator' "+
+			"WHERE lower(g.name)=lower($1) "+
+			"FOR SHARE OF g, a, c",
 		group,
 	).Scan(&groupID, &canonicalGroup)
 	if errors.Is(err, pgx.ErrNoRows) {
