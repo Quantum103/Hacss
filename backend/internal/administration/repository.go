@@ -283,12 +283,13 @@ func (r *PostgresRepository) AssignCurator(ctx context.Context, actorID, groupID
 	if err != nil {
 		return StudentGroup{}, fmt.Errorf("lock student group: %w", err)
 	}
-	var curatorExists bool
-	if err := tx.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM users WHERE id=$1 AND role='curator')", curatorID).Scan(&curatorExists); err != nil {
-		return StudentGroup{}, fmt.Errorf("verify curator: %w", err)
-	}
-	if !curatorExists {
+	var curatorRole string
+	err = tx.QueryRow(ctx, "SELECT role FROM users WHERE id=$1 FOR UPDATE", curatorID).Scan(&curatorRole)
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && curatorRole != "curator") {
 		return StudentGroup{}, events.NewAPIError(http.StatusUnprocessableEntity, "invalid_curator", "The selected user is not an active curator account.", map[string]any{"fields": map[string]string{"curatorId": "Choose a user with the curator role."}})
+	}
+	if err != nil {
+		return StudentGroup{}, fmt.Errorf("verify curator: %w", err)
 	}
 	_, err = tx.Exec(ctx,
 		"INSERT INTO curator_group_assignments (curator_id,student_group_id,assigned_by_admin_id) VALUES ($1,$2,$3) "+

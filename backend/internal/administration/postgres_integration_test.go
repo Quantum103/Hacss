@@ -8,7 +8,6 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -256,6 +255,9 @@ func TestAdminOrganizationGroupAndCuratorManagement(t *testing.T) {
 	if group.Name != "CS-02" {
 		t.Fatalf("group name was not normalized: %+v", group)
 	}
+	if _, err := f.pool.Exec(context.Background(), "UPDATE users SET student_group=$2,student_group_id=$3 WHERE id=$1", f.studentID, "CS-02", group.ID); err != nil {
+		t.Fatal(err)
+	}
 	duplicateGroup := f.request(http.MethodPost, "/admin/groups", `{"name":"cs-02"}`, f.adminCookie, f.adminCSRF)
 	if duplicateGroup.Code != http.StatusConflict {
 		t.Fatalf("case-insensitive duplicate group must conflict, got %d", duplicateGroup.Code)
@@ -367,10 +369,6 @@ func TestAdminOrganizationGroupAndCuratorManagement(t *testing.T) {
 
 func TestPublicRegistrationRequiresAdminManagedStudentGroup(t *testing.T) {
 	f := newTestFixture(t)
-	adminService := auth.NewPostgresRepository(f.pool)
-	if adminService == nil {
-		t.Fatal("auth repository was not initialized")
-	}
 	request := httptest.NewRequest(http.MethodPost, "/api/v1/auth/register",
 		bytes.NewBufferString(`{"fullName":"New Student","group":"UNLISTED-99","email":"new-student@example.test","password":"long-enough-password"}`))
 	request.Header.Set("Origin", testOrigin)
@@ -380,5 +378,4 @@ func TestPublicRegistrationRequiresAdminManagedStudentGroup(t *testing.T) {
 	if recorder.Code != http.StatusUnprocessableEntity || !strings.Contains(recorder.Body.String(), "invalid_group") {
 		t.Fatalf("public signup must reject an unlisted group, got %d: %s", recorder.Code, recorder.Body.String())
 	}
-	_ = errors.New // keep imports explicit while this test remains isolated from service internals
 }
