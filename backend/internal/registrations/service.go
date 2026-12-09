@@ -4,12 +4,16 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"strings"
+	"unicode/utf8"
 
 	"github.com/Quantum103/Hacss/backend/internal/events"
 )
 
 type Repository interface {
 	Register(ctx context.Context, eventID, studentID string) (Registration, error)
+	MarkAttended(ctx context.Context, eventID, studentID string) (Registration, error)
+	SubmitReview(ctx context.Context, eventID, studentID string, input ReviewInput) error
 	Cancel(ctx context.Context, eventID, studentID string) (Registration, error)
 	GetMine(ctx context.Context, eventID, studentID string) (*Registration, error)
 	ListMine(ctx context.Context, studentID string, filter Filter) ([]MyRegistration, int, error)
@@ -30,6 +34,35 @@ func NewService(repository Repository) (*Service, error) {
 
 func (s *Service) Register(ctx context.Context, eventID, studentID string) (Registration, error) {
 	return s.repository.Register(ctx, eventID, studentID)
+}
+
+func (s *Service) MarkAttended(ctx context.Context, eventID, studentID string) (Registration, error) {
+	return s.repository.MarkAttended(ctx, eventID, studentID)
+}
+
+func (s *Service) SubmitReview(ctx context.Context, eventID, studentID string, input ReviewInput) error {
+	fields := make(map[string]string)
+	if input.Rating < 1 || input.Rating > 5 {
+		fields["rating"] = "Choose a rating from 1 to 5 stars."
+	}
+
+	for _, field := range []struct {
+		name  string
+		value *string
+	}{
+		{name: "advantages", value: &input.Advantages},
+		{name: "disadvantages", value: &input.Disadvantages},
+		{name: "wishes", value: &input.Wishes},
+	} {
+		*field.value = strings.TrimSpace(*field.value)
+		if utf8.RuneCountInString(*field.value) > 5000 {
+			fields[field.name] = "Text must not exceed 5000 characters."
+		}
+	}
+	if len(fields) > 0 {
+		return events.ValidationError(fields)
+	}
+	return s.repository.SubmitReview(ctx, eventID, studentID, input)
 }
 
 func (s *Service) Cancel(ctx context.Context, eventID, studentID string) (Registration, error) {
