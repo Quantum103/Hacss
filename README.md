@@ -94,7 +94,7 @@ docker compose exec -T --env CAMPUS_CREATE_USER_ROLE --env CAMPUS_CREATE_USER_EM
 unset CAMPUS_CREATE_USER_PASSWORD
 ~~~
 
-Для организатора повторите команду, установив CAMPUS_CREATE_USER_ROLE=organizer и другой email. Используйте уникальный пароль; не храните его в README, исходном коде, Docker-образах или Git. Создание student выполняется через публичную форму регистрации.
+Для организатора повторите команду, установив CAMPUS_CREATE_USER_ROLE=organizer и другой email. Для предварительного создания куратора допускается CAMPUS_CREATE_USER_ROLE=curator; до назначения учебных групп его статистический доступ будет пустым. Используйте уникальный пароль; не храните его в README, исходном коде, Docker-образах или Git. Создание student выполняется через публичную форму регистрации.
 
 ## Проверки разработки
 

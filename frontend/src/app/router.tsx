@@ -1,5 +1,6 @@
 import { createBrowserRouter } from 'react-router';
 import { PublicLayout } from '@/app/layouts/public-layout';
+import { WorkspacePlaceholder } from '@/app/layouts/workspace-placeholder';
 import { ProtectedRoute, GuestOnlyRoute } from '@/app/protected-route';
 import { AdminPage } from '@/features/admin/pages/admin-page';
 import { LoginPage } from '@/features/auth/pages/login-page';
@@ -39,6 +40,19 @@ export const router = createBrowserRouter([
       {
         element: <ProtectedRoute role="organizer" />,
         children: [{ path: 'organizer', element: <OrganizerPage /> }],
+      },
+      {
+        element: <ProtectedRoute role="curator" />,
+        children: [{
+          path: 'curator',
+          element: (
+            <WorkspacePlaceholder
+              eyebrow="Куратор"
+              title="Статистика учебных групп"
+              description="Здесь будет доступна статистика только назначенных администратором учебных групп."
+            />
+          ),
+        }],
       },
       {
         element: <ProtectedRoute role="admin" />,

@@ -13,6 +13,8 @@ export function getRoleHomePath(role: UserRole): string {
       return '/student';
     case 'organizer':
       return '/organizer';
+    case 'curator':
+      return '/curator';
     case 'admin':
       return '/admin';
     default:

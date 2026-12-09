@@ -33,7 +33,7 @@ const statusLabels: Record<EventStatus, string> = {
   rejected: 'Отклонено',
 };
 
-const roleLabels = { student: 'Студент', organizer: 'Организатор', admin: 'Администратор' } as const;
+const roleLabels = { student: 'Студент', organizer: 'Организатор', curator: 'Куратор', admin: 'Администратор' } as const;
 
 function errorMessage(error: unknown): string {
   if (error instanceof ApiError) {

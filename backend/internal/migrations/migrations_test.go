@@ -39,3 +39,41 @@ func TestInitialMigrationHasDownMigration(t *testing.T) {
 		}
 	}
 }
+
+func TestRoleFoundationMigrationDefinesOrganizationsGroupsAndInvites(t *testing.T) {
+	upPath := filepath.Join("..", "..", "migrations", "000003_add_role_foundation.up.sql")
+	up, err := os.ReadFile(upPath)
+	if err != nil {
+		t.Fatalf("read role foundation migration: %v", err)
+	}
+	for _, required := range []string{
+		"'curator'", "CREATE TABLE organizations", "CREATE TABLE student_groups",
+		"organization_id", "student_group_id", "CREATE TABLE curator_group_assignments",
+		"curator_group_single_primary", "CREATE TABLE organizer_invites",
+		"organizer_invites_token_hash_length", "organizer_invites_active_expiry_idx",
+		"ON CONFLICT DO NOTHING",
+	} {
+		if !strings.Contains(string(up), required) {
+			t.Errorf("role foundation migration is missing %q", required)
+		}
+	}
+
+	downPath := filepath.Join("..", "..", "migrations", "000003_add_role_foundation.down.sql")
+	down, err := os.ReadFile(downPath)
+	if err != nil {
+		t.Fatalf("read role foundation down migration: %v", err)
+	}
+	for _, required := range []string{
+		"DROP TABLE IF EXISTS organizer_invites",
+		"DROP TABLE IF EXISTS curator_group_assignments",
+		"DROP TABLE IF EXISTS student_groups",
+		"DROP TABLE IF EXISTS organizations",
+		"DROP COLUMN IF EXISTS organization_id",
+		"DROP COLUMN IF EXISTS student_group_id",
+		"role IN ('student', 'organizer', 'admin')",
+	} {
+		if !strings.Contains(string(down), required) {
+			t.Errorf("role foundation down migration is missing %q", required)
+		}
+	}
+}

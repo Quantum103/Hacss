@@ -151,8 +151,8 @@ func (s *Service) CreatePrivilegedUser(ctx context.Context, fullName, email, pas
 	if n := utf8.RuneCountInString(password); n < 12 || n > 128 {
 		return fmt.Errorf("password must contain 12–128 characters")
 	}
-	if role != RoleOrganizer && role != RoleAdmin {
-		return fmt.Errorf("privileged role must be organizer or admin")
+	if role != RoleOrganizer && role != RoleCurator && role != RoleAdmin {
+		return fmt.Errorf("privileged role must be organizer, curator, or admin")
 	}
 	passwordHash, err := s.hasher.HashPassword(password)
 	if err != nil {

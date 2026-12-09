@@ -107,6 +107,7 @@ func newRegistrationFixture(t *testing.T) *registrationFixture {
 	}
 	applyMigration("000001_initial_schema.up.sql")
 	applyMigration("000002_add_student_group.up.sql")
+	applyMigration("000003_add_role_foundation.up.sql")
 
 	f := &registrationFixture{pool: pool}
 	f.adminID = f.addUser(t, "Admin", "admin@example.test", "admin", "")

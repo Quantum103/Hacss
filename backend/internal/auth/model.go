@@ -7,6 +7,7 @@ type Role string
 const (
 	RoleStudent   Role = "student"
 	RoleOrganizer Role = "organizer"
+	RoleCurator   Role = "curator"
 	RoleAdmin     Role = "admin"
 )
 
@@ -14,8 +15,10 @@ type User struct {
 	ID        string    `json:"id"`
 	Email     string    `json:"email"`
 	FullName  string    `json:"fullName"`
-	Group     *string   `json:"group"`
-	Role      Role      `json:"role"`
+	Group          *string   `json:"group"`
+	GroupID        *string   `json:"groupId"`
+	OrganizationID *string   `json:"organizationId"`
+	Role           Role      `json:"role"`
 	CreatedAt time.Time `json:"createdAt"`
 }
 type UserRecord struct {

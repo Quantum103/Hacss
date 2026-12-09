@@ -95,6 +95,7 @@ func newFixture(t *testing.T) *fixture {
 	}
 	applyMigration("000001_initial_schema.up.sql")
 	applyMigration("000002_add_student_group.up.sql")
+	applyMigration("000003_add_role_foundation.up.sql")
 
 	f := &fixture{pool: pool}
 	f.organizer = f.addUser(t, "Owner", "organizer@example.test", "organizer")

@@ -105,7 +105,7 @@ func TestLoginUsesSameCredentialFailureForUnknownAndWrongPassword(t *testing.T) 
 		t.Fatalf("credential failures differ: unknown=%v wrong=%v", unknown, wrong)
 	}
 }
-func TestPrivilegedUserAllowsOnlyOrganizerOrAdmin(t *testing.T) {
+func TestPrivilegedUserAllowsOrganizerCuratorOrAdmin(t *testing.T) {
 	repo := &fakeRepository{}
 	s := newTestService(t, repo)
 	if err := s.CreatePrivilegedUser(context.Background(), "Admin", "admin@example.edu", "long-enough-password", RoleAdmin); err != nil {
@@ -113,6 +113,12 @@ func TestPrivilegedUserAllowsOnlyOrganizerOrAdmin(t *testing.T) {
 	}
 	if repo.createdRole != RoleAdmin {
 		t.Fatalf("unexpected role %q", repo.createdRole)
+	}
+	if err := s.CreatePrivilegedUser(context.Background(), "Curator", "curator@example.edu", "long-enough-password", RoleCurator); err != nil {
+		t.Fatalf("curator role must be accepted by the privileged procedure: %v", err)
+	}
+	if repo.createdRole != RoleCurator {
+		t.Fatalf("unexpected curator role %q", repo.createdRole)
 	}
 	if err := s.CreatePrivilegedUser(context.Background(), "Student", "student@example.edu", "long-enough-password", RoleStudent); err == nil {
 		t.Fatal("student role must not be accepted by privileged procedure")

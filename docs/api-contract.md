@@ -108,6 +108,8 @@ Login/register также требуют Origin validation, даже когда 
   "email": "student@example.edu",
   "fullName": "Иван Иванов",
   "group": "ИС-21",
+  "groupId": "c1b02a20-8fa9-4ad0-9e90-d5e54e42d07b",
+  "organizationId": null,
   "role": "student",
   "createdAt": "2026-12-09T08:00:00Z"
 }
@@ -402,15 +404,15 @@ reason обязателен и не пустой после trim. В транз�
 
 ## 9. Матрица доступа
 
-| Route group | Public | student | organizer | admin |
-|---|:---:|:---:|:---:|:---:|
-| POST auth/register, POST auth/login | Да | Да | Да | Да |
-| GET public events/event detail approved | Да | Да | Да | Да |
-| GET auth/me, GET auth/csrf, POST auth/logout | Нет | Да | Да | Да |
-| GET me/registrations, GET events/{id}/registrations/me | Нет | Да | Нет | Нет |
-| POST/DELETE events/{id}/registrations | Нет | Да | Нет | Нет |
-| /organizer/events/** | Нет | Нет | Только свои | Нет |
-| /admin/events/** (включая registrations и export.csv) | Нет | Нет | Нет | Да |
+| Route group | Public | student | organizer | curator | admin |
+|---|:---:|:---:|:---:|:---:|:---:|
+| POST auth/register, POST auth/login | Да | Да | Да | Да | Да |
+| GET public events/event detail approved | Да | Да | Да | Да | Да |
+| GET auth/me, GET auth/csrf, POST auth/logout | Нет | Да | Да | Да | Да |
+| GET me/registrations, GET events/{id}/registrations/me | Нет | Да | Нет | Нет | Нет |
+| POST/DELETE events/{id}/registrations | Нет | Да | Нет | Нет | Нет |
+| /organizer/events/** | Нет | Нет | Только свои | Нет | Нет |
+| /admin/events/** (включая registrations и export.csv) | Нет | Нет | Нет | Нет | Да |
 
 Admin не получает права регистрироваться как student; отдельного admin registration endpoint нет. Организаторские ownership checks выполняются в каждой операции чтения/изменения/экспорта.
 
@@ -459,7 +461,7 @@ Admin не получает права регистрироваться как s
 7. Approved edit: переводит event в pending и пишет moderation log атомарно.
 8. Moderation: только admin, только из pending; reject требует reason; event и log обновляются атомарно.
 9. Cancel: только собственная active registration и до startsAt.
-10. Privileged users: публичный endpoint никогда не присваивает organizer/admin.
+10. Privileged users: публичный endpoint никогда не присваивает organizer/curator/admin.
 11. Session: проверка token hash, expiry, revoked state и актуальной роли пользователя.
 12. CSRF: все authenticated state-changing methods требуют CSRF и Origin.
 13. CSV: ownership, UTF-8 BOM, Excel separator directive, CRLF, escaping и formula-injection guard.
@@ -476,3 +478,10 @@ Admin не получает права регистрироваться как s
 - Отмена доступна до startsAt.
 - Организатор не может видеть/экспортировать чужие регистрации.
 - User CRUD и физическое удаление event не входят в MVP.
+
+
+## 13. Основа ролей и организаций (P.02)
+
+Поддерживаемые роли пользователя: `student`, `organizer`, `curator`, `admin`. В User DTO добавлены `groupId` и `organizationId`; оба могут быть `null` для legacy-аккаунтов или ролей, которым соответствующая связь не нужна.
+
+Миграция `000003_add_role_foundation` создаёт организации, реестр учебных групп, назначения кураторов и таблицу одноразовых приглашений организаторов. В этой подзадаче добавлена только схема и модель роли; административные HTTP endpoints, выпуск/погашение ссылок и API статистики будут реализованы отдельными этапами. До их появления новая инфраструктура не должна считаться готовым пользовательским workflow.
