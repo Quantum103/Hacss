@@ -33,6 +33,12 @@ export function buildRegistrationQuery(filters: RegistrationListFilters = {}): s
   return params.toString();
 }
 
+function requireCsrfToken(token: string): string {
+  const normalized = token?.trim();
+  if (!normalized) throw new Error('CSRF-токен отсутствует. Обновите сессию и повторите действие.');
+  return normalized;
+}
+
 function participantPath(scope: ParticipantScope, eventID: string): string {
   const prefix = scope === 'organizer' ? '/organizer' : '/admin';
   return prefix + '/events/' + encodeURIComponent(eventID) + '/registrations';
@@ -61,18 +67,20 @@ export async function getMyEventRegistration(
 }
 
 export async function registerForEvent(eventID: string, csrfToken: string): Promise<Registration> {
+  const token = requireCsrfToken(csrfToken);
   const response = await apiRequest<Registration>(
     '/events/' + encodeURIComponent(eventID) + '/registrations',
-    { method: 'POST', csrfToken },
+    { method: 'POST', csrfToken: token },
   );
   if (!response?.data) throw new Error('Сервер не вернул данные регистрации.');
   return response.data;
 }
 
 export async function cancelMyEventRegistration(eventID: string, csrfToken: string): Promise<Registration> {
+  const token = requireCsrfToken(csrfToken);
   const response = await apiRequest<Registration>(
     '/events/' + encodeURIComponent(eventID) + '/registrations/me',
-    { method: 'DELETE', csrfToken },
+    { method: 'DELETE', csrfToken: token },
   );
   if (!response?.data) throw new Error('Сервер не вернул обновлённую регистрацию.');
   return response.data;

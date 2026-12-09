@@ -1,12 +1,14 @@
 export type UUID = string;
 
-export type UserRole = 'student' | 'organizer' | 'admin';
+export type UserRole = 'student' | 'organizer' | 'curator' | 'admin';
 
 export type User = {
   id: UUID;
   email: string;
   fullName: string;
   group: string | null;
+  groupId?: UUID | null;
+  organizationId?: UUID | null;
   role: UserRole;
   createdAt: string;
 };
@@ -60,7 +62,7 @@ export type Registration = {
 
 export type RegisteredEventSummary = Pick<
   CampusEvent,
-  'id' | 'title' | 'category' | 'location' | 'startsAt' | 'endsAt' | 'status'
+  'id' | 'title' | 'location' | 'startsAt' | 'endsAt' | 'status'
 >;
 
 export type StudentRegistration = Registration & {

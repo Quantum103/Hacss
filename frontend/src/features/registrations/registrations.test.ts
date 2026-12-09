@@ -22,7 +22,6 @@ const registration = {
 const event = {
   id: 'event-1',
   title: 'День открытых дверей',
-  category: 'educational' as const,
   location: 'Главный корпус',
   startsAt: '2026-12-15T07:00:00Z',
   endsAt: '2026-12-15T10:00:00Z',
@@ -79,6 +78,13 @@ describe('student registration API', () => {
     expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/v1/events/event-1/registrations/me');
   });
 
+  it('treats the documented data:null response as no current registration', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(response(null));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(getMyEventRegistration('event-1')).resolves.toBeNull();
+  });
+
   it('treats registration_not_found as a normal empty state', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(errorResponse('registration_not_found', 'No active registration.', 404)));
 
@@ -108,6 +114,15 @@ describe('student registration API', () => {
     expect(new Headers(init.headers).get('X-CSRF-Token')).toBe('csrf-memory-token');
   });
 
+  it('does not send registration or cancellation requests without a CSRF token', async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(registerForEvent('event-1', '')).rejects.toThrow('CSRF-токен отсутствует');
+    await expect(cancelMyEventRegistration('event-1', '   ')).rejects.toThrow('CSRF-токен отсутствует');
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it('preserves stable Backend conflict codes from the registration endpoint', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(errorResponse('capacity_reached', 'No seats remain.', 409)));
 
@@ -130,6 +145,25 @@ describe('student registration API', () => {
     expect(init.method).toBe('DELETE');
     expect(init.credentials).toBe('include');
     expect(new Headers(init.headers).get('X-CSRF-Token')).toBe('csrf-memory-token');
+  });
+
+  it('returns an empty own-registration list without inventing items', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(response([], {
+      page: 1, pageSize: 10, totalItems: 0, totalPages: 0,
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const result = await listMyRegistrations({ status: 'active' });
+
+    expect(result.items).toEqual([]);
+    expect(result.pagination?.totalPages).toBe(0);
+    expect(String(fetchMock.mock.calls[0]?.[0])).toContain('/api/v1/me/registrations?');
+  });
+
+  it('does not convert an own-registration API error into an empty list', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(errorResponse('forbidden', 'Forbidden.', 403)));
+
+    await expect(listMyRegistrations()).rejects.toMatchObject({ status: 403, code: 'forbidden' });
   });
 
   it('loads only the current student registrations and their pagination', async () => {
@@ -220,6 +254,17 @@ describe('organizer and admin participant API', () => {
     expect(new Headers(init.headers).get('Accept')).toBe('text/csv');
     expect(anchor.click).toHaveBeenCalledOnce();
     expect(anchor.remove).toHaveBeenCalledOnce();
+  });
+
+  it('propagates an ownership 404 when CSV export is requested for another organizer event', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(errorResponse('not_found', 'Not found.', 404));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(downloadEventParticipantsCsv('organizer', 'foreign-event', 'active')).rejects.toMatchObject({
+      status: 404,
+      code: 'not_found',
+    });
+    expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/v1/organizer/events/foreign-event/registrations/export.csv?status=active');
   });
 
   it('does not treat a failed participant request as an empty list', async () => {

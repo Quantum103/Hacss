@@ -6,7 +6,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Quantum103/Hacss/backend/internal/administration"
 	"github.com/Quantum103/Hacss/backend/internal/auth"
+	"github.com/Quantum103/Hacss/backend/internal/curator"
 	"github.com/Quantum103/Hacss/backend/internal/events"
 	"github.com/Quantum103/Hacss/backend/internal/moderation"
 	"github.com/Quantum103/Hacss/backend/internal/registrations"
@@ -17,11 +19,13 @@ import (
 const APIPrefix = "/api/v1"
 
 type RouterOptions struct {
-	AllowedOrigins       []string
-	AuthHandler          *auth.Handler
-	EventsHandler        *events.Handler
-	ModerationHandler    *moderation.Handler
-	RegistrationsHandler *registrations.Handler
+	AllowedOrigins        []string
+	AuthHandler           *auth.Handler
+	EventsHandler         *events.Handler
+	ModerationHandler     *moderation.Handler
+	RegistrationsHandler  *registrations.Handler
+	AdministrationHandler *administration.Handler
+	CuratorHandler        *curator.Handler
 }
 
 func NewRouter(logger *slog.Logger, db pinger, readinessTimeout time.Duration, options ...RouterOptions) http.Handler {
@@ -55,6 +59,12 @@ func NewRouter(logger *slog.Logger, db pinger, readinessTimeout time.Duration, o
 	}
 	if cfg.RegistrationsHandler != nil {
 		cfg.RegistrationsHandler.MountRoutes(api, cfg.AuthHandler)
+	}
+	if cfg.AdministrationHandler != nil {
+		cfg.AdministrationHandler.MountRoutes(api, cfg.AuthHandler)
+	}
+	if cfg.CuratorHandler != nil {
+		cfg.CuratorHandler.MountRoutes(api, cfg.AuthHandler)
 	}
 	r.Mount(APIPrefix, api)
 	r.NotFound(func(w http.ResponseWriter, r *http.Request) {

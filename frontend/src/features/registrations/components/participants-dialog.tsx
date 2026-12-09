@@ -63,6 +63,12 @@ function ParticipantCard({ participant }: { participant: RegistrationParticipant
             <p className="text-muted-foreground">Дата регистрации</p>
             <p className="mt-1 font-medium">{formatEventDate(participant.createdAt)}</p>
           </div>
+          {participant.cancelledAt && (
+            <div className="col-span-2">
+              <p className="text-muted-foreground">Дата отмены</p>
+              <p className="mt-1 font-medium">{formatEventDate(participant.cancelledAt)}</p>
+            </div>
+          )}
         </div>
       </CardContent>
     </Card>
@@ -89,6 +95,14 @@ export function ParticipantsDialog({
   const eventID = event?.id;
 
   useEffect(() => {
+    if (!open) return;
+    setStatus('active');
+    setPage(1);
+    setDownloadError(null);
+    setDownloadNotice(null);
+  }, [open, eventID]);
+
+  useEffect(() => {
     if (!open || !eventID) return;
     const controller = new AbortController();
     setLoading(true);
@@ -105,7 +119,10 @@ export function ParticipantsDialog({
         setTotalPages(result.pagination?.totalPages ?? 0);
       })
       .catch((requestError: unknown) => {
-        if (!controller.signal.aborted) setError(errorMessage(requestError));
+        if (!controller.signal.aborted) {
+          setParticipants([]);
+          setError(errorMessage(requestError));
+        }
       })
       .finally(() => {
         if (!controller.signal.aborted) setLoading(false);
@@ -153,17 +170,23 @@ export function ParticipantsDialog({
             <span className="font-medium">Статус</span>
             <select
               value={status}
+              disabled={loading || downloading}
               onChange={(change) => changeStatus(change.target.value as RegistrationStatus)}
-              className="h-10 min-w-36 rounded-lg border border-input bg-background px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              className="h-10 min-w-36 rounded-lg border border-input bg-background px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60"
             >
               <option value="active">Активные</option>
               <option value="cancelled">Отменённые</option>
             </select>
           </label>
-          <Button size="sm" variant="outline" onClick={() => void downloadCsv()} disabled={downloading || !event} className="gap-2">
-            <Download className="size-4" aria-hidden="true" />
-            {downloading ? 'Готовим CSV…' : 'Скачать CSV'}
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm" variant="outline" onClick={() => setReload((value) => value + 1)} disabled={loading || downloading || !event} className="gap-2">
+              Обновить список
+            </Button>
+            <Button size="sm" variant="outline" onClick={() => void downloadCsv()} disabled={downloading || !event} className="gap-2">
+              <Download className="size-4" aria-hidden="true" />
+              {downloading ? 'Готовим CSV…' : 'Скачать CSV'}
+            </Button>
+          </div>
         </div>
 
         {downloadError && <p className="text-sm text-destructive" role="alert">{downloadError}</p>}
@@ -193,6 +216,7 @@ export function ParticipantsDialog({
                     <th className="px-4 py-3 font-medium">Группа</th>
                     <th className="px-4 py-3 font-medium">Дата регистрации</th>
                     <th className="px-4 py-3 font-medium">Статус</th>
+                    <th className="px-4 py-3 font-medium">Дата отмены</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border/70">
@@ -209,6 +233,7 @@ export function ParticipantsDialog({
                           {statusLabel[participant.status]}
                         </Badge>
                       </td>
+                      <td className="px-4 py-3 text-muted-foreground">{participant.cancelledAt ? formatEventDate(participant.cancelledAt) : '—'}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -216,9 +241,9 @@ export function ParticipantsDialog({
             </div>
             {totalPages > 1 && (
               <div className="flex items-center justify-center gap-3 pt-1">
-                <Button size="sm" variant="outline" disabled={page <= 1 || loading} onClick={() => setPage((value) => value - 1)}>Назад</Button>
+                <Button size="sm" variant="outline" disabled={page <= 1 || loading || downloading} onClick={() => setPage((value) => value - 1)}>Назад</Button>
                 <span className="text-sm text-muted-foreground">{page} / {totalPages}</span>
-                <Button size="sm" variant="outline" disabled={page >= totalPages || loading} onClick={() => setPage((value) => value + 1)}>Далее</Button>
+                <Button size="sm" variant="outline" disabled={page >= totalPages || loading || downloading} onClick={() => setPage((value) => value + 1)}>Далее</Button>
               </div>
             )}
           </>

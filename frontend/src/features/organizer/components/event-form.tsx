@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 import { CalendarClock, Save } from 'lucide-react';
 import type { CampusEvent, EventCategory, EventInput } from '@/shared/types/common';
 import { Button } from '@/shared/ui/button';
@@ -39,6 +39,7 @@ function initialValues(event?: CampusEvent | null): FormValues {
 export function EventForm({ event, busy = false, error, onCancel, onSave }: EventFormProps) {
   const [values, setValues] = useState<FormValues>(() => initialValues(event));
   const [validationError, setValidationError] = useState<string | null>(null);
+  const submissionInProgress = useRef(false);
 
   const update = <K extends keyof FormValues>(key: K, value: FormValues[K]) => {
     setValues((current) => ({ ...current, [key]: value }));
@@ -47,13 +48,15 @@ export function EventForm({ event, busy = false, error, onCancel, onSave }: Even
 
   const handleSubmit = async (submitEvent: FormEvent<HTMLFormElement>) => {
     submitEvent.preventDefault();
+    if (busy || submissionInProgress.current) return;
+    submissionInProgress.current = true;
     setValidationError(null);
-    const capacity = values.capacity.trim() === '' ? null : Number(values.capacity);
-    if (capacity !== null && (!Number.isInteger(capacity) || capacity < 1)) {
-      setValidationError('Вместимость должна быть положительным целым числом.');
-      return;
-    }
     try {
+      const capacity = values.capacity.trim() === '' ? null : Number(values.capacity);
+      if (capacity !== null && (!Number.isInteger(capacity) || capacity < 1)) {
+        setValidationError('Вместимость должна быть положительным целым числом.');
+        return;
+      }
       const startsAt = fromDateTimeLocal(values.startsAt);
       const endsAt = fromDateTimeLocal(values.endsAt);
       if (new Date(endsAt) <= new Date(startsAt)) {
@@ -71,6 +74,8 @@ export function EventForm({ event, busy = false, error, onCancel, onSave }: Even
       });
     } catch (submitError) {
       setValidationError(submitError instanceof Error ? submitError.message : 'Проверьте введённые данные.');
+    } finally {
+      submissionInProgress.current = false;
     }
   };
 
@@ -83,15 +88,15 @@ export function EventForm({ event, busy = false, error, onCancel, onSave }: Even
           </div>
           <div>
             <h2 className="text-xl font-semibold">{event ? 'Редактировать мероприятие' : 'Новое мероприятие'}</h2>
-            <p className="mt-1 text-sm text-muted-foreground">Сохранение создаёт или обновляет черновик. Отправка на модерацию выполняется отдельно.</p>
+            <p className="mt-1 text-sm text-muted-foreground">Сохранение создаёт или обновляет мероприятие. Статус и отправка на модерацию контролируются отдельными действиями сервера.</p>
           </div>
         </div>
 
-        <form className="space-y-5" onSubmit={(submitEvent) => void handleSubmit(submitEvent)}>
+        <form className="space-y-5" onSubmit={(submitEvent) => void handleSubmit(submitEvent)} aria-busy={busy}>
           <div className="grid gap-4 sm:grid-cols-2">
             <label className="block sm:col-span-2">
               <span className="mb-1.5 block text-sm font-medium">Название</span>
-              <Input required minLength={3} maxLength={200} value={values.title} onChange={(event) => update('title', event.target.value)} placeholder="Например, День открытых дверей" />
+              <Input required minLength={1} maxLength={160} value={values.title} onChange={(event) => update('title', event.target.value)} placeholder="Например, День открытых дверей" />
             </label>
             <label className="block">
               <span className="mb-1.5 block text-sm font-medium">Категория</span>
@@ -104,7 +109,7 @@ export function EventForm({ event, busy = false, error, onCancel, onSave }: Even
             </label>
             <label className="block">
               <span className="mb-1.5 block text-sm font-medium">Место проведения</span>
-              <Input required maxLength={300} value={values.location} onChange={(event) => update('location', event.target.value)} placeholder="Корпус, аудитория или адрес" />
+              <Input required maxLength={255} value={values.location} onChange={(event) => update('location', event.target.value)} placeholder="Корпус, аудитория или адрес" />
             </label>
             <label className="block">
               <span className="mb-1.5 block text-sm font-medium">Дата и время начала</span>
@@ -121,7 +126,7 @@ export function EventForm({ event, busy = false, error, onCancel, onSave }: Even
             </label>
             <label className="block sm:col-span-2">
               <span className="mb-1.5 block text-sm font-medium">Описание</span>
-              <textarea required minLength={10} maxLength={10000} rows={6} value={values.description} onChange={(event) => update('description', event.target.value)} placeholder="Расскажите, что ждёт участников…" className="w-full resize-y rounded-xl border border-input bg-background px-3.5 py-3 text-sm leading-6 shadow-sm outline-none placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring" />
+              <textarea required minLength={1} maxLength={10000} rows={6} value={values.description} onChange={(event) => update('description', event.target.value)} placeholder="Расскажите, что ждёт участников…" className="w-full resize-y rounded-xl border border-input bg-background px-3.5 py-3 text-sm leading-6 shadow-sm outline-none placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring" />
             </label>
           </div>
 

@@ -5,6 +5,7 @@ describe('role landing pages', () => {
   it.each([
     ['student', '/student'],
     ['organizer', '/organizer'],
+    ['curator', '/curator'],
     ['admin', '/admin'],
   ] as const)('maps %s to %s', (role, path) => {
     expect(getRoleHomePath(role)).toBe(path);
@@ -28,10 +29,46 @@ describe('protected route decisions', () => {
     expect(resolveProtectedRoute(false, null, 'student', 'student')).toEqual({ kind: 'allow' });
   });
 
-  it('sends an authenticated user to their own workspace when the role does not match', () => {
-    expect(resolveProtectedRoute(false, null, 'admin', 'student')).toEqual({
+  it.each([
+    ['organizer', '/organizer'],
+    ['curator', '/curator'],
+    ['admin', '/admin'],
+  ] as const)('denies the student workspace to %s users', (role, homePath) => {
+    expect(resolveProtectedRoute(false, null, role, 'student')).toEqual({
       kind: 'redirect',
-      to: '/admin',
+      to: homePath,
+    });
+  });
+});
+
+ 
+describe('curator route access', () => {
+  it.each([
+    ['student', '/student'],
+    ['organizer', '/organizer'],
+    ['admin', '/admin'],
+  ] as const)('redirects %s away from the curator workspace', (role, homePath) => {
+    expect(resolveProtectedRoute(false, null, role, 'curator')).toEqual({
+      kind: 'redirect',
+      to: homePath,
+    });
+  });
+});
+
+
+describe('coordinator route access', () => {
+  it('allows the existing organizer role to open the coordinator workspace', () => {
+    expect(resolveProtectedRoute(false, null, 'organizer', 'organizer')).toEqual({ kind: 'allow' });
+  });
+
+  it.each([
+    ['student', '/student'],
+    ['curator', '/curator'],
+    ['admin', '/admin'],
+  ] as const)('redirects %s away from the coordinator workspace', (role, homePath) => {
+    expect(resolveProtectedRoute(false, null, role, 'organizer')).toEqual({
+      kind: 'redirect',
+      to: homePath,
     });
   });
 });

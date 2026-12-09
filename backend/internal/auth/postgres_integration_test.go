@@ -76,6 +76,13 @@ func TestPostgresAuthIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	applyMigration("000002_add_student_group.up.sql")
+	if _, err := pool.Exec(ctx, "INSERT INTO users (full_name,student_group,email,password_hash,role) VALUES ('Existing Group Student','CS-00','existing-group@example.edu','test-hash','student')"); err != nil {
+		t.Fatal(err)
+	}
+	applyMigration("000003_add_role_foundation.up.sql")
+	if _, err := pool.Exec(ctx, "INSERT INTO student_groups (name) VALUES ('CS-01'),('CS-02'),('CS-03')"); err != nil {
+		t.Fatal(err)
+	}
 
 	var legacyGroup *string
 	if err := pool.QueryRow(ctx, "SELECT student_group FROM users WHERE email='legacy@example.edu'").Scan(&legacyGroup); err != nil {
@@ -83,6 +90,13 @@ func TestPostgresAuthIntegration(t *testing.T) {
 	}
 	if legacyGroup != nil {
 		t.Fatalf("migration must not invent a group for legacy users: %q", *legacyGroup)
+	}
+	var migratedGroupID *string
+	if err := pool.QueryRow(ctx, "SELECT student_group_id::text FROM users WHERE email='existing-group@example.edu'").Scan(&migratedGroupID); err != nil {
+		t.Fatal(err)
+	}
+	if migratedGroupID == nil {
+		t.Fatal("migration must backfill the group registry link for existing students")
 	}
 	if _, err := pool.Exec(ctx, "INSERT INTO users (full_name,email,password_hash,role) VALUES ('Missing Group','missing@example.edu','test-hash','student')"); err == nil {
 		t.Fatal("student row without group must be rejected after migration")
@@ -92,6 +106,10 @@ func TestPostgresAuthIntegration(t *testing.T) {
 	service, err := NewService(repository, testHasher{})
 	if err != nil {
 		t.Fatal(err)
+	}
+
+	if _, err := service.Register(ctx, RegisterInput{FullName: "Unlisted Student", Group: "UNKNOWN-99", Email: "unknown-group@example.edu", Password: "long-enough-password"}); !errors.Is(err, ErrStudentGroupNotFound) {
+		t.Fatalf("registration must reject a group not created by an administrator: %v", err)
 	}
 
 	var wg sync.WaitGroup
@@ -126,6 +144,9 @@ func TestPostgresAuthIntegration(t *testing.T) {
 	}
 	if registration.User.Role != RoleStudent || registration.User.Group == nil || *registration.User.Group != "CS-02" {
 		t.Fatalf("student group not persisted: %+v", registration.User)
+	}
+	if registration.User.GroupID == nil || registration.User.OrganizationID != nil {
+		t.Fatalf("student group/organization identifiers were not persisted correctly: %+v", registration.User)
 	}
 	tokenHash := hashToken(registration.Token)
 	var storedHash []byte
@@ -183,6 +204,9 @@ func TestPostgresAuthIntegration(t *testing.T) {
 	if err := privilegedService.CreatePrivilegedUser(ctx, "Campus Organizer", "organizer@example.edu", "long-enough-password", RoleOrganizer); err != nil {
 		t.Fatal(err)
 	}
+	if err := privilegedService.CreatePrivilegedUser(ctx, "Campus Curator", "curator@example.edu", "long-enough-password", RoleCurator); err != nil {
+		t.Fatal(err)
+	}
 	if err := privilegedService.CreatePrivilegedUser(ctx, "Attempted Escalation", "organizer@example.edu", "different-long-password", RoleAdmin); !errors.Is(err, ErrEmailAlreadyExists) {
 		t.Fatalf("existing privileged user's role must not be changed automatically: %v", err)
 	}
@@ -193,6 +217,23 @@ func TestPostgresAuthIntegration(t *testing.T) {
 	}
 	if organizerRole != RoleOrganizer || organizerGroup != nil {
 		t.Fatalf("unexpected privileged account values: role=%s group=%v", organizerRole, organizerGroup)
+	}
+	if _, err := pool.Exec(ctx, "DELETE FROM users WHERE email='curator@example.edu'"); err != nil {
+		t.Fatal(err)
+	}
+
+	roleFoundationDown, err := os.ReadFile(filepath.Join("..", "..", "migrations", "000003_add_role_foundation.down.sql"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, statement := range strings.Split(string(roleFoundationDown), ";") {
+		statement = strings.TrimSpace(statement)
+		if statement == "" {
+			continue
+		}
+		if _, err := pool.Exec(ctx, statement); err != nil {
+			t.Fatalf("roll back migration 000003: %v", err)
+		}
 	}
 
 	downMigration, err := os.ReadFile(filepath.Join("..", "..", "migrations", "000002_add_student_group.down.sql"))

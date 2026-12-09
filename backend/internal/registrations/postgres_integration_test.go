@@ -29,12 +29,13 @@ import (
 )
 
 type registrationFixture struct {
-	pool             *pgxpool.Pool
-	adminID          string
-	organizerID      string
-	otherOrganizerID string
-	studentID        string
-	otherStudentID   string
+	pool	*pgxpool.Pool
+	adminID	string
+	organizerID	string
+	otherOrganizerID	string
+	unassignedOrganizerID	string
+	studentID	string
+	otherStudentID	string
 }
 
 func newRegistrationFixture(t *testing.T) *registrationFixture {
@@ -107,11 +108,25 @@ func newRegistrationFixture(t *testing.T) *registrationFixture {
 	}
 	applyMigration("000001_initial_schema.up.sql")
 	applyMigration("000002_add_student_group.up.sql")
+	applyMigration("000003_add_role_foundation.up.sql")
 
 	f := &registrationFixture{pool: pool}
 	f.adminID = f.addUser(t, "Admin", "admin@example.test", "admin", "")
 	f.organizerID = f.addUser(t, "Organizer", "organizer@example.test", "organizer", "")
 	f.otherOrganizerID = f.addUser(t, "Other Organizer", "other-organizer@example.test", "organizer", "")
+	f.unassignedOrganizerID = f.addUser(t, "Unassigned Organizer", "unassigned-organizer@example.test", "organizer", "")
+	var organizationID string
+	if err := pool.QueryRow(context.Background(),
+		"INSERT INTO organizations (name) VALUES ('Registrations integration organization') RETURNING id::text",
+	).Scan(&organizationID); err != nil {
+		t.Fatal(err)
+	}
+	// Same-organization coordinators still have disjoint event ownership.
+	for _, organizerID := range []string{f.organizerID, f.otherOrganizerID} {
+		if _, err := pool.Exec(context.Background(), "UPDATE users SET organization_id=$2 WHERE id=$1", organizerID, organizationID); err != nil {
+			t.Fatal(err)
+		}
+	}
 	f.studentID = f.addUser(t, "Student One", "student-one@example.test", "student", "CS-01")
 	f.otherStudentID = f.addUser(t, "Student Two", "student-two@example.test", "student", "CS-02")
 	return f
@@ -433,6 +448,7 @@ func TestHTTPRegistrationIsolationOrganizerOwnershipAdminAndCSV(t *testing.T) {
 	otherStudentCookie, _ := createTestSession(t, f, f.otherStudentID)
 	organizerCookie, _ := createTestSession(t, f, f.organizerID)
 	otherOrganizerCookie, _ := createTestSession(t, f, f.otherOrganizerID)
+	unassignedOrganizerCookie, _ := createTestSession(t, f, f.unassignedOrganizerID)
 	adminCookie, _ := createTestSession(t, f, f.adminID)
 
 	request := func(method, path, cookie, csrf string) *httptest.ResponseRecorder {
@@ -470,7 +486,20 @@ func TestHTTPRegistrationIsolationOrganizerOwnershipAdminAndCSV(t *testing.T) {
 	}
 	foreignList := request(http.MethodGet, "/api/v1/organizer/events/"+eventID+"/registrations", otherOrganizerCookie, "")
 	if foreignList.Code != http.StatusNotFound {
-		t.Fatalf("foreign organizer must receive 404, got %d: %s", foreignList.Code, foreignList.Body.String())
+		t.Fatalf("coordinator in the same organization must still receive 404 for another owner's event, got %d: %s", foreignList.Code, foreignList.Body.String())
+	}
+	foreignCSV := request(http.MethodGet, "/api/v1/organizer/events/"+eventID+"/registrations/export.csv", otherOrganizerCookie, "")
+	if foreignCSV.Code != http.StatusNotFound {
+		t.Fatalf("coordinator in the same organization must receive 404 for another owner's CSV, got %d: %s", foreignCSV.Code, foreignCSV.Body.String())
+	}
+	for _, path := range []string{
+		"/api/v1/organizer/events/" + eventID + "/registrations",
+		"/api/v1/organizer/events/" + eventID + "/registrations/export.csv",
+	} {
+		if got := request(http.MethodGet, path, unassignedOrganizerCookie, ""); got.Code != http.StatusForbidden ||
+			!strings.Contains(got.Body.String(), "organization_required") {
+			t.Errorf("unassigned coordinator %s must receive 403 organization_required, got %d: %s", path, got.Code, got.Body.String())
+		}
 	}
 	if got := request(http.MethodGet, "/api/v1/admin/events/"+eventID+"/registrations", adminCookie, ""); got.Code != http.StatusOK || !strings.Contains(got.Body.String(), "formula-student@example.test") {
 		t.Fatalf("admin should see participants for any event: %d %s", got.Code, got.Body.String())

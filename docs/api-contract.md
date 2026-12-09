@@ -108,6 +108,8 @@ Login/register также требуют Origin validation, даже когда 
   "email": "student@example.edu",
   "fullName": "Иван Иванов",
   "group": "ИС-21",
+  "groupId": "c1b02a20-8fa9-4ad0-9e90-d5e54e42d07b",
+  "organizationId": null,
   "role": "student",
   "createdAt": "2026-12-09T08:00:00Z"
 }
@@ -157,6 +159,7 @@ Login/register также требуют Origin validation, даже когда 
 | POST | `/api/v1/auth/register` | Создать student + session | Public |
 | POST | `/api/v1/auth/login` | Вход | Public |
 | GET | `/api/v1/events` | Список одобренных мероприятий | Public |
+| GET | `/api/v1/groups` | Доступные учебные группы для регистрации | Public |
 | GET | `/api/v1/events/{eventID}` | Одобренная карточка | Public |
 
 ### 4.1 POST /auth/register
@@ -172,13 +175,17 @@ Request:
 }
 ```
 
-Правила: email trim/lowercase; password 12–128 символов; fullName 1–120 символов после trim; group обязателен и имеет длину 1–64 символа после trim. Поля role и studentGroup не принимаются: клиент передаёт именно group, а сервер всегда создаёт student. Создание пользователя и session выполняется одной транзакцией; сервер выставляет cookie. Неизвестные поля JSON отклоняются. Ответ `201`:
+Правила: email trim/lowercase; password 12–128 символов; fullName 1–120 символов после trim; group обязателен и имеет длину 1–64 символа после trim. Значение group должно совпадать без учёта регистра с существующей записью из GET /groups; произвольные новые группы публичная регистрация не создаёт. Поля role и studentGroup не принимаются: сервер всегда создаёт student и берёт каноническое имя и group ID из реестра. Создание пользователя и session выполняется одной транзакцией; сервер выставляет cookie. Неизвестные поля JSON отклоняются. Несуществующая группа возвращает `422 invalid_group`. Ответ `201`:
 
 ```json
 { "data": { "user": { "id": "0fa7ff0e-1bf5-4d7f-9f93-bfcacb7bd3ac", "email": "student@example.edu", "fullName": "Иван Иванов", "role": "student", "createdAt": "2026-12-09T08:00:00Z" } } }
 ```
 
 Дубликат email: `409 email_already_exists`.
+
+### 4.1.1 GET /groups
+
+Доступен без авторизации. Ответ: `200 { "data": [{ "id": "uuid", "name": "ИС-21" }] }`. Возвращает только идентификаторы и названия доступных групп, без статистики, назначений кураторов или персональных данных. Список сортируется по названию. Группы создаются и переименовываются администратором.
 
 ### 4.2 POST /auth/login
 
@@ -273,7 +280,7 @@ Query: page, pageSize, optional status=active|cancelled, sort=createdAt, order=a
 | GET | `/api/v1/organizer/events/{eventID}/registrations` | Участники | organizer-владелец |
 | GET | `/api/v1/organizer/events/{eventID}/registrations/export.csv` | CSV участников | organizer-владелец |
 
-Каждый маршрут проверяет `events.organizer_id = current_user.id` на Backend. При чужом UUID вернуть 404. Нельзя проверять ownership только в frontend или общим middleware роли organizer.
+Каждый маршрут требует действующую сессию с ролью `organizer` и ненулевой `organization_id`, назначенный администратором; иначе Backend возвращает 403 `organization_required`. После этой проверки каждый event route и каждый route участников/CSV проверяет `events.organizer_id = current_user.id` на Backend. При чужом или скрытом UUID вернуть 404. Организаторы одной организации не получают доступ к мероприятиям друг друга. Нельзя проверять организацию или ownership только во frontend или только общим middleware роли organizer.
 
 ### 7.1 POST /organizer/events
 
@@ -363,8 +370,39 @@ Excel/CSV правила:
 | GET | `/api/v1/admin/events/{eventID}/moderation-logs` | История переходов | admin |
 | GET | `/api/v1/admin/events/{eventID}/registrations` | Участники любого мероприятия | admin |
 | GET | `/api/v1/admin/events/{eventID}/registrations/export.csv` | CSV участников любого мероприятия | admin |
+| GET | `/api/v1/admin/organizations` | Список организаций и числа организаторов | admin |
+| POST | `/api/v1/admin/organizations` | Создать организацию | admin + CSRF |
+| PATCH | `/api/v1/admin/organizations/{organizationID}` | Переименовать организацию | admin + CSRF |
+| GET | `/api/v1/admin/groups` | Группы, число студентов и текущий куратор | admin |
+| POST | `/api/v1/admin/groups` | Создать учебную группу | admin + CSRF |
+| PATCH | `/api/v1/admin/groups/{groupID}` | Переименовать группу | admin + CSRF |
+| GET | `/api/v1/admin/curators` | Список кураторов и число назначенных групп | admin |
+| PUT | `/api/v1/admin/groups/{groupID}/curator` | Назначить или заменить куратора группы | admin + CSRF |
+| DELETE | `/api/v1/admin/groups/{groupID}/curator` | Снять куратора с группы | admin + CSRF |
+| GET | `/api/v1/admin/organizers` | Список организаторов и их организации | admin |
+| PUT | `/api/v1/admin/organizers/{organizerID}/organization` | Привязать организатора к организации | admin + CSRF |
 
-### 8.1 GET /admin/events
+### 8.1 Управление организациями и учебными группами
+
+Создание организации: `POST /admin/organizations`, body `{"name":"Студенческий союз"}`. Переименование: `PATCH /admin/organizations/{organizationID}`, body `{"name":"Новое название"}`. Название после trim должно содержать 1–160 символов и быть уникальным без учёта регистра. Дубликат возвращает `409 organization_already_exists`.
+
+Создание группы: `POST /admin/groups`, body `{"name":"ИС-21"}`. Переименование: `PATCH /admin/groups/{groupID}`, body `{"name":"ИС-22"}`. Название после trim должно содержать 1–64 символа и быть уникальным без учёта регистра. При переименовании в одной транзакции обновляется отображаемое поле `users.student_group` всех студентов, связанных с group ID. Дубликат возвращает `409 group_already_exists`.
+
+`GET /admin/groups` возвращает `id`, `name`, `studentCount`, объект `curator` или null и временные метки. `GET /admin/organizations` возвращает `id`, `name`, `organizerCount` и временные метки. Списки администраторских справочников возвращаются целиком без пагинации; при росте объёма данных нужно добавить пагинацию отдельным изменением контракта.
+
+Физическое удаление организаций и групп не предоставляется: на них ссылаются пользователи, назначения и приглашения, а удаление разрушило бы исторические связи.
+
+### 8.2 Назначение кураторов
+
+`GET /admin/curators` возвращает только пользователей с ролью curator и поле `assignedGroupCount`. Назначение/замена выполняется запросом `PUT /admin/groups/{groupID}/curator` с body `{"curatorId":"uuid"}`. Backend проверяет, что целевой пользователь действительно имеет роль curator; произвольный user ID не принимается. На одну группу допускается один основной куратор, один куратор может обслуживать несколько групп. Повторный PUT атомарно заменяет существующее назначение. Удаление выполняется `DELETE /admin/groups/{groupID}/curator`; ответ 204.
+
+### 8.3 Привязка организатора к организации
+
+`GET /admin/organizers` возвращает список организаторов с `organizationId` и `organizationName` (оба null для legacy-аккаунтов без назначения). `PUT /admin/organizers/{organizerID}/organization` с body `{"organizationId":"uuid"}` назначает или меняет организацию. Backend проверяет роль target-пользователя и существование организации. Клиент не может назначить роль или организацию сам при обычной регистрации.
+
+Все перечисленные выше admin endpoints требуют действующую сессию с ролью admin. Каждый state-changing запрос требует CSRF и Origin. Проверка роли выполняется также в repository transaction перед записью.
+
+### 8.4 GET /admin/events
 
 Query: page, pageSize, optional status=draft|pending|approved|rejected, category, dateFrom, dateTo, sort=createdAt|startsAt|updatedAt, order=asc|desc. Default status=pending; default sort=createdAt asc. Только admin может фильтровать/просматривать непубличные статусы.
 
@@ -402,17 +440,19 @@ reason обязателен и не пустой после trim. В транз�
 
 ## 9. Матрица доступа
 
-| Route group | Public | student | organizer | admin |
-|---|:---:|:---:|:---:|:---:|
-| POST auth/register, POST auth/login | Да | Да | Да | Да |
-| GET public events/event detail approved | Да | Да | Да | Да |
-| GET auth/me, GET auth/csrf, POST auth/logout | Нет | Да | Да | Да |
-| GET me/registrations, GET events/{id}/registrations/me | Нет | Да | Нет | Нет |
-| POST/DELETE events/{id}/registrations | Нет | Да | Нет | Нет |
-| /organizer/events/** | Нет | Нет | Только свои | Нет |
-| /admin/events/** (включая registrations и export.csv) | Нет | Нет | Нет | Да |
+| Route group | Public | student | organizer | curator | admin |
+|---|:---:|:---:|:---:|:---:|:---:|
+| POST auth/register, POST auth/login | Да | Да | Да | Да | Да |
+| GET public events/event detail approved, GET groups | Да | Да | Да | Да | Да |
+| GET auth/me, GET auth/csrf, POST auth/logout | Нет | Да | Да | Да | Да |
+| GET me/registrations, GET events/{id}/registrations/me | Нет | Да | Нет | Нет | Нет |
+| POST/DELETE events/{id}/registrations | Нет | Да | Нет | Нет | Нет |
+| /organizer/events/** | Нет | Нет | Назначенная организация + только мероприятия текущего координатора | Нет | Нет |
+| /admin/events/** (включая registrations и export.csv) | Нет | Нет | Нет | Нет | Да |
+| /admin/organizations/**, /admin/groups/**, /admin/curators, /admin/organizers/** | Нет | Нет | Нет | Нет | Да |
+| /curator/dashboard | Нет | Нет | Нет | Только собственные назначенные группы | Нет |
 
-Admin не получает права регистрироваться как student; отдельного admin registration endpoint нет. Организаторские ownership checks выполняются в каждой операции чтения/изменения/экспорта.
+Admin не получает права регистрироваться как student; отдельного admin registration endpoint нет. Все операции координатора с мероприятиями, участниками и CSV требуют, чтобы администратор назначил аккаунту организацию; без неё Backend возвращает 403 `organization_required`. Назначение организации является условием допуска к coordinator API, но не предоставляет общий доступ к мероприятиям организации: каждый event endpoint и endpoint участников/CSV дополнительно ограничивает ресурс по `events.organizer_id = current_user.id`. Чужой event UUID возвращает 404 даже координатору той же организации.
 
 ## 10. Форматы фильтров, сортировки и пагинации
 
@@ -431,6 +471,14 @@ Admin не получает права регистрироваться как s
 | Code | HTTP | Значение |
 |---|---:|---|
 | validation_error | 422 | Ошибка проверки полей |
+| invalid_group | 422 | Группа не существует в реестре |
+| invalid_curator | 422 | Назначаемый пользователь не имеет роль curator |
+| invalid_organizer | 422 | Назначаемый пользователь не имеет роль organizer |
+| organization_already_exists | 409 | Организация с таким названием уже существует |
+| group_already_exists | 409 | Учебная группа с таким названием уже существует |
+| organization_not_found | 404 | Организация не существует |
+| group_not_found | 404 | Учебная группа не существует |
+| organizer_not_found | 404 | Организатор не существует |
 | invalid_credentials | 401 | Неизвестный email или неверный пароль |
 | email_already_exists | 409 | Email уже используется |
 | unauthorized | 401 | Сессия отсутствует/истекла |
@@ -459,10 +507,15 @@ Admin не получает права регистрироваться как s
 7. Approved edit: переводит event в pending и пишет moderation log атомарно.
 8. Moderation: только admin, только из pending; reject требует reason; event и log обновляются атомарно.
 9. Cancel: только собственная active registration и до startsAt.
-10. Privileged users: публичный endpoint никогда не присваивает organizer/admin.
+10. Privileged users: публичный endpoint никогда не присваивает organizer/curator/admin.
 11. Session: проверка token hash, expiry, revoked state и актуальной роли пользователя.
 12. CSRF: все authenticated state-changing methods требуют CSRF и Origin.
 13. CSV: ownership, UTF-8 BOM, Excel separator directive, CRLF, escaping и formula-injection guard.
+14. Администраторские операции со справочниками требуют роли admin и CSRF для любых записей; repository повторно проверяет actor role в транзакции.
+15. Публичная регистрация студента разрешает только существующую запись student_groups; group ID и каноническое имя выбираются сервером.
+16. Переименование student_groups синхронизирует users.student_group в той же транзакции.
+17. Назначение curator проверяет users.role='curator'; одна группа имеет не более одного основного куратора.
+18. organization_id организатора назначается сервером административным endpoint или будущим invite redemption flow, но не обычной публичной регистрацией.
 
 ## 13. Явно выбранные правила
 
@@ -476,3 +529,63 @@ Admin не получает права регистрироваться как s
 - Отмена доступна до startsAt.
 - Организатор не может видеть/экспортировать чужие регистрации.
 - User CRUD и физическое удаление event не входят в MVP.
+
+
+## 13. Основа ролей и организаций (P.02)
+
+Поддерживаемые роли пользователя: `student`, `organizer`, `curator`, `admin`. В User DTO добавлены `groupId` и `organizationId`; оба могут быть `null` для legacy-аккаунтов или ролей, которым соответствующая связь не нужна.
+
+Миграция `000003_add_role_foundation` создаёт организации, реестр учебных групп, назначения кураторов и таблицу одноразовых приглашений организаторов. В этой подзадаче добавлена только схема и модель роли; административные HTTP endpoints, выпуск/погашение ссылок и API статистики будут реализованы отдельными этапами. До их появления новая инфраструктура не должна считаться готовым пользовательским workflow.
+
+
+## 14. Приглашения и регистрация организаторов (P.04)
+
+### Admin endpoints
+
+| Method | Path | Назначение | Доступ |
+|---|---|---|---|
+| GET | `/api/v1/admin/organizer-invites` | Список приглашений и их статусы без токенов | admin |
+| POST | `/api/v1/admin/organizer-invites` | Создать одноразовое приглашение | admin + CSRF |
+| DELETE | `/api/v1/admin/organizer-invites/{inviteID}` | Отозвать активное приглашение | admin + CSRF |
+
+Body создания: `{"organizationId":"uuid","expiresInHours":168}`. Если `expiresInHours` не передан или равен 0, используется 168 часов. Допустимый диапазон — 1–720 часов. Ответ `201` содержит `data.invite` (ID, организацию, даты и статус) и `data.token`. Токен показывается ровно один раз; повторный GET возвращает только метаданные. Ответ создания имеет `Cache-Control: no-store`.
+
+Ссылка формируется клиентом как `/organizer/register#token=<base64url-token>`. Токен размещается после `#`, поэтому браузер не передаёт его в HTTP request target, Referer или серверные access logs. Страница регистрации считывает фрагмент и удаляет его из видимой адресной строки и истории до дальнейшей навигации. Сам API никогда не принимает токен в URL path или query string.
+
+### Public authentication endpoints
+
+| Method | Path | Назначение | Доступ |
+|---|---|---|---|
+| POST | `/api/v1/auth/organizer-invites/inspect` | Проверить приглашение и показать название организации/срок действия | Public + allowed Origin + rate limit |
+| POST | `/api/v1/auth/organizer-invites/accept` | Создать аккаунт организатора и сессию | Public + allowed Origin + rate limit |
+
+Inspect body: `{"inviteToken":"..."}`. Ответ содержит только `organizationId`, `organizationName`, `expiresAt`. Accept body: `{"inviteToken":"...","fullName":"...","email":"...","password":"..."}`. Сервер нормализует email, хеширует пароль, сам назначает `role=organizer` и `organization_id` из записи приглашения, создаёт HttpOnly session cookie и возвращает User DTO. Клиент не может передать role или organizationId.
+
+Токен — 32 случайных байта в base64url без padding. В БД хранится только SHA-256-хеш. Применяется единое сообщение `invalid_invite` для неизвестного, просроченного, уже использованного и отозванного токена, чтобы не раскрывать состояние чужой ссылки. Повторное и конкурентное погашение сериализуется блокировкой строки invite и одной транзакцией с созданием пользователя и сессии. Ошибка создания пользователя откатывает погашение.
+
+`GET /admin/organizer-invites` возвращает статусы `active`, `used`, `expired`, `revoked`, но никогда не возвращает исходный токен или token hash. DELETE разрешён только активному неиспользованному приглашению; использованные, истёкшие и отозванные возвращают `409 invite_not_active`.
+
+Ошибки:
+| Code | HTTP | Значение |
+|---|---:|---|
+| invalid_invite | 422 | Приглашение не существует, истекло, уже использовано или отозвано |
+| invite_not_found | 404 | Запись приглашения не существует |
+| invite_not_active | 409 | Приглашение больше нельзя отозвать |
+
+
+## 15. Кабинет куратора (P.05.1)
+
+### GET /api/v1/curator/dashboard
+
+Только пользователь с активной сессией и актуальной ролью `curator`. Endpoint возвращает кабинет текущего куратора. Идентификатор куратора берётся только из проверенной сервером сессии: клиент не передаёт curator ID или group ID.
+
+Ответ: `200 { "data": { "curator": {...}, "statistics": {...}, "groups": [...] } }`.
+
+- `curator`: `id`, `fullName`, `email`, `createdAt` текущего куратора.
+- `statistics`: `groupCount` — количество назначенных групп; `studentCount` — количество студентов внутри этих групп.
+- `groups`: только группы, связанные с текущим curator ID в `curator_group_assignments`. Для каждой группы возвращаются `id`, `name`, `studentCount` и `students`.
+- `students`: только записи с ролью `student`, чьё `student_group_id` относится к группе из назначений текущего куратора. Возвращаются только `id`, `fullName` и `createdAt`; email студентов не раскрывается.
+
+Куратор без назначенных групп получает `200`, пустой массив `groups` и нулевые значения статистики. Ответ содержит `Cache-Control: no-store`. Назначение и снятие кураторов остаётся исключительно административной операцией через `/admin/groups/{groupID}/curator`.
+
+Доступ студентам, организаторам и администраторам запрещён (403); отсутствие/истечение сессии возвращает 401. Запрос не принимает параметры выбора куратора или групп, поэтому клиент не может запросить чужие данные.

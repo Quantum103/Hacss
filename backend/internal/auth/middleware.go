@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strings"
 )
 
 type contextKey uint8
@@ -59,6 +60,24 @@ func (h *Handler) RequireRoles(roles ...Role) func(http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 		})
 	}
+}
+
+// RequireAssignedOrganization prevents coordinator accounts without an administrator-assigned
+// organization from using coordinator event operations. It does not grant access to
+// other coordinators' events; the event repositories still enforce organizer_id ownership.
+func (h *Handler) RequireAssignedOrganization(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		principal, ok := PrincipalFromContext(r.Context())
+		if !ok {
+			writeAuthError(w, r, http.StatusUnauthorized, "unauthorized", "Authentication is required.", nil)
+			return
+		}
+		if principal.OrganizationID == nil || strings.TrimSpace(*principal.OrganizationID) == "" {
+			writeAuthError(w, r, http.StatusForbidden, "organization_required", "An administrator-assigned organization is required for coordinator operations.", nil)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func (h *Handler) RequireCSRF(next http.Handler) http.Handler {
