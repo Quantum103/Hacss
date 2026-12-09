@@ -475,6 +475,9 @@ Admin не получает права регистрироваться как s
 | invalid_organizer | 422 | Назначаемый пользователь не имеет роль organizer |
 | organization_already_exists | 409 | Организация с таким названием уже существует |
 | group_already_exists | 409 | Учебная группа с таким названием уже существует |
+| organization_not_found | 404 | Организация не существует |
+| group_not_found | 404 | Учебная группа не существует |
+| organizer_not_found | 404 | Организатор не существует |
 | invalid_credentials | 401 | Неизвестный email или неверный пароль |
 | email_already_exists | 409 | Email уже используется |
 | unauthorized | 401 | Сессия отсутствует/истекла |
