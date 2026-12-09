@@ -1,122 +1,265 @@
-import { ArrowRight, CalendarDays, Compass, Sparkles } from 'lucide-react';
-import { Link } from 'react-router';
-import { Button } from '@/shared/ui/button';
+import { useEffect, useMemo, useState } from 'react';
+import { CalendarDays, ChevronLeft, ChevronRight, Sparkles } from 'lucide-react';
+import { Link, useSearchParams } from 'react-router';
+import { ApiError } from '@/shared/api/errors';
+import type { CampusEvent, EventCategory } from '@/shared/types/common';
+import type { Pagination } from '@/shared/api/types';
 import { Badge } from '@/shared/ui/badge';
-import { Card, CardContent } from '@/shared/ui/card';
+import { Button } from '@/shared/ui/button';
+import { EmptyState } from '@/shared/ui/empty-state';
+import { ErrorState } from '@/shared/ui/error-state';
+import { EventCard } from '@/features/events/components/event-card';
+import { EventFilters } from '@/features/events/components/event-filters';
+import type { EventFilterValues } from '@/features/events/components/event-filters';
+import { EventSkeletonGrid } from '@/features/events/components/event-skeleton';
+import { listPublicEvents, type PublicEventFilters } from '@/features/events/api';
+import { getLocalDateRange, toRFC3339 } from '@/features/events/date-utils';
 
-const highlights = [
-  {
-    icon: CalendarDays,
-    title: 'Важные даты',
-    description: 'Следи за событиями колледжа и не пропускай самое интересное.',
-  },
-  {
-    icon: Compass,
-    title: 'Новые впечатления',
-    description: 'Открывай образовательные, спортивные и культурные активности.',
-  },
-  {
-    icon: Sparkles,
-    title: 'Твоя активность',
-    description: 'В будущем здесь будет удобно управлять своими регистрациями.',
-  },
-];
+const PAGE_SIZE = 12;
+
+function readInitialFilters(params: URLSearchParams): PublicEventFilters {
+  const category = params.get('category') as EventCategory | null;
+  const sort = params.get('sort');
+  const order = params.get('order');
+  return {
+    q: params.get('q') ?? '',
+    category: category ?? '',
+    dateFrom: params.get('dateFrom') ?? '',
+    dateTo: params.get('dateTo') ?? '',
+    page: Math.max(1, Number(params.get('page') ?? 1) || 1),
+    pageSize: PAGE_SIZE,
+    sort: sort === 'createdAt' ? 'createdAt' : 'startsAt',
+    order: order === 'desc' ? 'desc' : 'asc',
+  };
+}
+
+function filtersToParams(filters: PublicEventFilters): URLSearchParams {
+  const params = new URLSearchParams();
+  if (filters.q) params.set('q', filters.q);
+  if (filters.category) params.set('category', filters.category);
+  if (filters.dateFrom) params.set('dateFrom', filters.dateFrom);
+  if (filters.dateTo) params.set('dateTo', filters.dateTo);
+  if ((filters.page ?? 1) > 1) params.set('page', String(filters.page));
+  if (filters.sort && filters.sort !== 'startsAt') params.set('sort', filters.sort);
+  if (filters.order && filters.order !== 'asc') params.set('order', filters.order);
+  return params;
+}
+
+function localDateInputBound(value: string, endOfDay: boolean): string {
+  const date = new Date(value + 'T00:00:00');
+  if (endOfDay) date.setHours(23, 59, 59, 999);
+  return toRFC3339(date);
+}
+
+function errorMessage(error: unknown): string {
+  if (error instanceof ApiError) {
+    if (error.status === 404) return 'Мероприятия не найдены.';
+    return error.message || 'Не удалось загрузить афишу.';
+  }
+  return 'Не удалось загрузить афишу. Проверьте подключение и повторите попытку.';
+}
 
 export function HomePage() {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [filters, setFilters] = useState<PublicEventFilters>(() => readInitialFilters(searchParams));
+  const [searchValue, setSearchValue] = useState(filters.q ?? '');
+  const [customFrom, setCustomFrom] = useState('');
+  const [customTo, setCustomTo] = useState('');
+  const [events, setEvents] = useState<CampusEvent[]>([]);
+  const [pagination, setPagination] = useState<Pagination | undefined>();
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [retry, setRetry] = useState(0);
+  const [period, setPeriod] = useState<'all' | 'today' | 'week' | 'custom'>(
+    filters.dateFrom && filters.dateTo ? 'custom' : 'all',
+  );
+
+  const filterValues = useMemo<EventFilterValues>(() => ({
+    category: filters.category ?? '',
+    sort: filters.sort ?? 'startsAt',
+    order: filters.order ?? 'asc',
+  }), [filters.category, filters.sort, filters.order]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      const value = searchValue.trim();
+      setFilters((current) => current.q === value ? current : { ...current, q: value, page: 1 });
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [searchValue]);
+
+  useEffect(() => {
+    setSearchParams(filtersToParams(filters), { replace: true });
+  }, [filters, setSearchParams]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setLoading(true);
+    setError(null);
+    setEvents([]);
+    setPagination(undefined);
+
+    void listPublicEvents(filters, controller.signal).then((result) => {
+      if (controller.signal.aborted) return;
+      setEvents(result.items);
+      setPagination(result.pagination);
+    }).catch((requestError: unknown) => {
+      if (controller.signal.aborted) return;
+      setError(errorMessage(requestError));
+    }).finally(() => {
+      if (!controller.signal.aborted) setLoading(false);
+    });
+
+    return () => controller.abort();
+  }, [filters, retry]);
+
+  const updateFilters = (patch: Partial<PublicEventFilters>) => {
+    setFilters((current) => ({ ...current, ...patch, page: patch.page ?? 1 }));
+  };
+
+  const setQuickPeriod = (value: 'all' | 'today' | 'week') => {
+    setPeriod(value);
+    if (value === 'all') {
+      updateFilters({ dateFrom: '', dateTo: '' });
+      return;
+    }
+    const range = getLocalDateRange(value);
+    updateFilters(range);
+  };
+
+  const applyCustomPeriod = () => {
+    if (!customFrom || !customTo || customFrom > customTo) return;
+    setPeriod('custom');
+    updateFilters({
+      dateFrom: localDateInputBound(customFrom, false),
+      dateTo: localDateInputBound(customTo, true),
+    });
+  };
+
+  const resetFilters = () => {
+    setSearchValue('');
+    setPeriod('all');
+    setCustomFrom('');
+    setCustomTo('');
+    updateFilters({
+      q: '',
+      category: '',
+      dateFrom: '',
+      dateTo: '',
+      sort: 'startsAt',
+      order: 'asc',
+    });
+  };
+
+  const changeFilterValues = (value: EventFilterValues) => updateFilters(value);
+  const currentPage = filters.page ?? 1;
+  const totalPages = pagination?.totalPages ?? 1;
+
   return (
     <>
-      <section className="relative isolate overflow-hidden">
+      <section className="relative isolate overflow-hidden border-b border-border/60">
         <div className="pointer-events-none absolute inset-0 -z-10 bg-hero-glow" />
-        <div className="container grid min-h-[560px] items-center gap-12 py-16 lg:grid-cols-[1.15fr_0.85fr] lg:py-24">
-          <div className="animate-fade-in-up">
-            <Badge variant="secondary" className="mb-6 gap-1.5 px-3 py-1.5">
-              <Sparkles className="size-3.5" aria-hidden="true" />
-              Афиша колледжа
+        <div className="container py-12 sm:py-16">
+          <div className="mx-auto max-w-5xl">
+            <Badge variant="secondary" className="mb-4 gap-1.5 px-3 py-1.5">
+              <Sparkles className="size-3.5" aria-hidden="true" /> CAMPUS · Афиша колледжа
             </Badge>
-            <h1 className="max-w-3xl text-4xl font-semibold leading-[1.08] tracking-tight sm:text-5xl lg:text-6xl">
-              Твоя студенческая жизнь <span className="text-primary">не ограничивается</span> парами.
-            </h1>
-            <p className="mt-6 max-w-xl text-base leading-7 text-muted-foreground sm:text-lg">
-              CAMPUS соберёт события колледжа в одном месте: встречи, соревнования, лекции и идеи,
-              которые хочется разделить с другими.
-            </p>
-            <div className="mt-8 flex flex-col gap-3 sm:flex-row">
-              <Button asChild size="lg">
-                <Link to="/register">
-                  Присоединиться <ArrowRight className="ml-2 size-4" aria-hidden="true" />
-                </Link>
-              </Button>
-              <Button asChild size="lg" variant="outline">
-                <Link to="/login">У меня уже есть аккаунт</Link>
-              </Button>
-            </div>
-            <p className="mt-5 text-xs text-muted-foreground">
-              Фундамент интерфейса готов. Каталог мероприятий появится в следующем этапе.
-            </p>
-          </div>
-
-          <div className="relative mx-auto w-full max-w-md animate-fade-in-up [animation-delay:120ms]">
-            <div className="absolute -inset-5 rounded-[2.5rem] bg-primary/10 blur-2xl" />
-            <Card className="relative overflow-hidden border-white/60 bg-card/90 shadow-[0_28px_90px_-42px_hsl(var(--primary)/0.42)] backdrop-blur">
-              <div className="flex items-center justify-between border-b border-border/70 px-6 py-5">
-                <div>
-                  <p className="text-xs font-medium uppercase tracking-[0.18em] text-muted-foreground">CAMPUS / TODAY</p>
-                  <p className="mt-1 text-lg font-semibold">Время открытий</p>
-                </div>
-                <div className="grid size-10 place-items-center rounded-xl bg-primary/10 text-primary">
-                  <CalendarDays className="size-5" aria-hidden="true" />
+            <div className="flex flex-col gap-5 md:flex-row md:items-end md:justify-between">
+              <div className="max-w-3xl">
+                <h1 className="text-3xl font-semibold leading-tight tracking-tight sm:text-4xl lg:text-5xl">
+                  Твоя студенческая жизнь <span className="text-primary">начинается с событий</span>
+                </h1>
+                <p className="mt-4 max-w-2xl text-base leading-7 text-muted-foreground">
+                  Лекции, соревнования, встречи и новые возможности. Выбирай то, что интересно именно тебе.
+                </p>
+                <div className="mt-6 flex flex-wrap gap-2">
+                  <Button asChild size="sm"><Link to="/register">Присоединиться</Link></Button>
+                  <Button asChild size="sm" variant="outline"><Link to="/login">Войти</Link></Button>
                 </div>
               </div>
-              <CardContent className="space-y-4 p-6">
-                <div className="rounded-2xl bg-muted/70 p-5">
-                  <div className="flex items-center justify-between">
-                    <Badge>Образование</Badge>
-                    <span className="text-xs text-muted-foreground">Скоро</span>
-                  </div>
-                  <div className="mt-8 h-2 w-2/3 rounded-full bg-primary/25" />
-                  <div className="mt-2 h-2 w-1/2 rounded-full bg-muted-foreground/15" />
-                </div>
-                <div className="grid grid-cols-2 gap-3">
-                  <div className="rounded-2xl border border-border/70 p-4">
-                    <p className="text-2xl font-semibold">01</p>
-                    <p className="mt-1 text-xs text-muted-foreground">Место для идей</p>
-                  </div>
-                  <div className="rounded-2xl border border-border/70 p-4">
-                    <p className="text-2xl font-semibold">∞</p>
-                    <p className="mt-1 text-xs text-muted-foreground">Возможности</p>
-                  </div>
-                </div>
-              </CardContent>
-            </Card>
-            <div className="absolute -bottom-5 -left-5 hidden rounded-2xl border border-border/70 bg-card px-4 py-3 shadow-card sm:block">
-              <p className="text-xs font-semibold">Будь в центре событий</p>
-              <p className="mt-0.5 text-xs text-muted-foreground">Всё важное — рядом</p>
+              <div className="flex items-center gap-2 text-sm text-muted-foreground">
+                <CalendarDays className="size-4 text-primary" aria-hidden="true" />
+                <span>Актуальная афиша колледжа</span>
+              </div>
             </div>
           </div>
         </div>
       </section>
 
-      <section className="container pb-20 pt-4 sm:pb-24">
-        <div className="mb-8 max-w-xl">
-          <p className="text-sm font-semibold text-primary">Одно пространство</p>
-          <h2 className="mt-2 text-2xl font-semibold tracking-tight sm:text-3xl">Больше, чем просто расписание</h2>
-          <p className="mt-3 leading-7 text-muted-foreground">
-            Основа CAMPUS спроектирована так, чтобы следующие разделы органично выросли в единую
-            систему.
-          </p>
-        </div>
-        <div className="grid gap-4 md:grid-cols-3">
-          {highlights.map(({ icon: Icon, title, description }) => (
-            <Card key={title} className="border-border/70 shadow-card transition-all duration-200 hover:-translate-y-1 hover:shadow-soft">
-              <CardContent className="p-6">
-                <div className="grid size-11 place-items-center rounded-xl bg-primary/10 text-primary">
-                  <Icon className="size-5" aria-hidden="true" />
+      <section className="container py-8 sm:py-10">
+        <div className="mx-auto max-w-5xl">
+          <div className="mb-4 flex flex-wrap items-center gap-2">
+            <Button size="sm" variant={period === 'all' ? 'default' : 'outline'} onClick={() => setQuickPeriod('all')}>Все даты</Button>
+            <Button size="sm" variant={period === 'today' ? 'default' : 'outline'} onClick={() => setQuickPeriod('today')}>Сегодня</Button>
+            <Button size="sm" variant={period === 'week' ? 'default' : 'outline'} onClick={() => setQuickPeriod('week')}>На этой неделе</Button>
+            <span className="ml-1 text-xs text-muted-foreground">или выберите период:</span>
+            <div className="flex flex-wrap items-center gap-2">
+              <label className="sr-only" htmlFor="events-date-from">Дата с</label>
+              <input id="events-date-from" type="date" value={customFrom} onChange={(event) => setCustomFrom(event.target.value)} className="h-9 rounded-lg border border-input bg-background px-2.5 text-xs" />
+              <span className="text-xs text-muted-foreground">—</span>
+              <label className="sr-only" htmlFor="events-date-to">Дата по</label>
+              <input id="events-date-to" type="date" min={customFrom || undefined} value={customTo} onChange={(event) => setCustomTo(event.target.value)} className="h-9 rounded-lg border border-input bg-background px-2.5 text-xs" />
+              <Button size="sm" variant="outline" onClick={applyCustomPeriod} disabled={!customFrom || !customTo || customFrom > customTo}>Применить</Button>
+            </div>
+          </div>
+
+          <EventFilters
+            search={searchValue}
+            values={filterValues}
+            onSearchChange={setSearchValue}
+            onChange={changeFilterValues}
+            onReset={resetFilters}
+          />
+
+          <div className="mb-5 mt-8 flex items-center justify-between gap-3">
+            <div>
+              <h2 className="text-xl font-semibold tracking-tight sm:text-2xl">Ближайшие мероприятия</h2>
+              {pagination && !loading && (
+                <p className="mt-1 text-sm text-muted-foreground">Найдено: {pagination.totalItems}</p>
+              )}
+            </div>
+            {pagination && pagination.totalPages > 1 && (
+              <span className="text-xs text-muted-foreground">Страница {currentPage} из {totalPages}</span>
+            )}
+          </div>
+
+          {loading ? (
+            <EventSkeletonGrid />
+          ) : error ? (
+            <ErrorState title="Не удалось загрузить афишу" description={error} onRetry={() => setRetry((value) => value + 1)} />
+          ) : events.length === 0 ? (
+            <EmptyState
+              title="Пока нет подходящих мероприятий"
+              description="Попробуйте изменить поисковый запрос, категорию или выбранный период."
+            />
+          ) : (
+            <>
+              <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+                {events.map((event) => <EventCard key={event.id} event={event} />)}
+              </div>
+              {totalPages > 1 && (
+                <div className="mt-8 flex items-center justify-center gap-3">
+                  <Button size="sm" variant="outline" disabled={currentPage <= 1 || loading} onClick={() => updateFilters({ page: currentPage - 1 })}>
+                    <ChevronLeft className="mr-1 size-4" aria-hidden="true" /> Назад
+                  </Button>
+                  <span className="min-w-24 text-center text-sm text-muted-foreground">{currentPage} / {totalPages}</span>
+                  <Button size="sm" variant="outline" disabled={currentPage >= totalPages || loading} onClick={() => updateFilters({ page: currentPage + 1 })}>
+                    Далее <ChevronRight className="ml-1 size-4" aria-hidden="true" />
+                  </Button>
                 </div>
-                <h3 className="mt-5 font-semibold">{title}</h3>
-                <p className="mt-2 text-sm leading-6 text-muted-foreground">{description}</p>
-              </CardContent>
-            </Card>
-          ))}
+              )}
+            </>
+          )}
+        </div>
+      </section>
+      <section className="container pb-14">
+        <div className="mx-auto max-w-5xl rounded-2xl border border-border/70 bg-card p-6 sm:p-8">
+          <h2 className="text-xl font-semibold tracking-tight">Больше, чем просто расписание</h2>
+          <div className="mt-5 grid gap-4 sm:grid-cols-3">
+            <div><p className="font-medium">Важные даты</p><p className="mt-1 text-sm text-muted-foreground">Не пропускай события колледжа.</p></div>
+            <div><p className="font-medium">Новые впечатления</p><p className="mt-1 text-sm text-muted-foreground">Открывай учебные, спортивные и культурные активности.</p></div>
+            <div><p className="font-medium">Твоя активность</p><p className="mt-1 text-sm text-muted-foreground">Находи события, которые хочется посетить.</p></div>
+          </div>
         </div>
       </section>
     </>

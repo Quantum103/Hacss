@@ -1,0 +1,103 @@
+import { useEffect, useState } from 'react';
+import { Link, useParams } from 'react-router';
+import { ArrowLeft, CalendarDays, MapPin, Users } from 'lucide-react';
+import { ApiError } from '@/shared/api/errors';
+import type { CampusEvent, EventCategory } from '@/shared/types/common';
+import { Badge } from '@/shared/ui/badge';
+import { Button } from '@/shared/ui/button';
+import { Card, CardContent } from '@/shared/ui/card';
+import { ErrorState } from '@/shared/ui/error-state';
+import { LoadingState } from '@/shared/ui/loading-state';
+import { getPublicEvent } from '@/features/events/api';
+import { formatEventDate, formatEventRange } from '@/features/events/date-utils';
+
+const categoryNames: Record<EventCategory, string> = {
+  educational: 'Учебные',
+  sports: 'Спортивные',
+  cultural: 'Культурные',
+  career: 'Карьерные',
+};
+
+export function EventDetailPage() {
+  const { eventID } = useParams();
+  const [event, setEvent] = useState<CampusEvent | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [retry, setRetry] = useState(0);
+
+  useEffect(() => {
+    if (!eventID) {
+      setError('Не указан идентификатор мероприятия.');
+      setLoading(false);
+      return;
+    }
+    const controller = new AbortController();
+    setLoading(true);
+    setError(null);
+    void getPublicEvent(eventID, controller.signal).then(setEvent).catch((requestError: unknown) => {
+      if (controller.signal.aborted) return;
+      if (requestError instanceof ApiError && requestError.status === 404) {
+        setError('Мероприятие не найдено или больше недоступно в публичной афише.');
+      } else {
+        setError(requestError instanceof Error ? requestError.message : 'Не удалось загрузить мероприятие.');
+      }
+      setEvent(null);
+    }).finally(() => {
+      if (!controller.signal.aborted) setLoading(false);
+    });
+    return () => controller.abort();
+  }, [eventID, retry]);
+
+  return (
+    <section className="container py-8 sm:py-12">
+      <div className="mx-auto max-w-4xl">
+        <Button asChild size="sm" variant="ghost" className="-ml-2 mb-6 gap-2">
+          <Link to="/"><ArrowLeft className="size-4" aria-hidden="true" /> Назад к афише</Link>
+        </Button>
+        {loading ? (
+          <LoadingState label="Загружаем мероприятие…" />
+        ) : error ? (
+          <ErrorState title="Не удалось открыть мероприятие" description={error} onRetry={() => setRetry((value) => value + 1)} />
+        ) : event ? (
+          <Card className="overflow-hidden border-border/70 shadow-soft">
+            <div className="bg-hero-glow px-6 py-8 sm:px-10 sm:py-10">
+              <Badge variant="secondary">{categoryNames[event.category]}</Badge>
+              <h1 className="mt-5 max-w-3xl text-3xl font-semibold leading-tight tracking-tight sm:text-4xl">{event.title}</h1>
+              <div className="mt-6 grid gap-3 text-sm sm:grid-cols-2">
+                <p className="flex items-start gap-2 text-foreground/85">
+                  <CalendarDays className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden="true" />
+                  <span>{formatEventRange(event.startsAt, event.endsAt)}</span>
+                </p>
+                <p className="flex items-start gap-2 text-foreground/85">
+                  <MapPin className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden="true" />
+                  <span>{event.location}</span>
+                </p>
+              </div>
+            </div>
+            <CardContent className="space-y-8 p-6 sm:p-10">
+              <div>
+                <h2 className="text-lg font-semibold">О мероприятии</h2>
+                <p className="mt-3 whitespace-pre-wrap text-sm leading-7 text-muted-foreground">{event.description}</p>
+              </div>
+              <div className="grid gap-4 border-t border-border/70 pt-6 sm:grid-cols-2">
+                <div className="rounded-xl bg-muted/50 p-4">
+                  <div className="flex items-center gap-2 text-sm font-medium">
+                    <CalendarDays className="size-4 text-primary" aria-hidden="true" /> Начало и окончание
+                  </div>
+                  <p className="mt-2 text-sm text-muted-foreground">Начало: {formatEventDate(event.startsAt)}</p>
+                  <p className="mt-1 text-sm text-muted-foreground">Окончание: {formatEventDate(event.endsAt)}</p>
+                </div>
+                <div className="rounded-xl bg-muted/50 p-4">
+                  <div className="flex items-center gap-2 text-sm font-medium">
+                    <Users className="size-4 text-primary" aria-hidden="true" /> Вместимость
+                  </div>
+                  <p className="mt-2 text-sm text-muted-foreground">{event.capacity === null ? 'Без ограничения количества участников' : event.capacity + ' участников'}</p>
+                </div>
+              </div>
+            </CardContent>
+          </Card>
+        ) : null}
+      </div>
+    </section>
+  );
+}
