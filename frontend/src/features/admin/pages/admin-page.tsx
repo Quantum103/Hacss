@@ -12,6 +12,7 @@ import {
 } from '@/features/admin/api';
 import { formatEventDate, formatEventRange } from '@/features/events/date-utils';
 import { ParticipantsDialog } from '@/features/registrations/components/participants-dialog';
+import { AdminManagementPanel } from '@/features/admin/components/admin-management-panel';
 import { OrganizerInvitesPanel } from '@/features/admin/components/organizer-invites-panel';
 import { Badge } from '@/shared/ui/badge';
 import { Button } from '@/shared/ui/button';
@@ -192,6 +193,7 @@ export function AdminPage() {
           <div className="flex items-center gap-2 text-xs text-muted-foreground"><Clock3 className="size-4 text-primary" aria-hidden="true" /> Очередь модерации</div>
         </div>
 
+        <AdminManagementPanel />
         <OrganizerInvitesPanel />
 
         {notice && <p className="mt-5 rounded-xl border border-primary/20 bg-primary/5 px-4 py-3 text-sm" role="status">{notice}</p>}
