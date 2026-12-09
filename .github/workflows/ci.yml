@@ -16,8 +16,6 @@ jobs:
   backend:
     name: Backend tests
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
     services:
       postgres:
         image: postgres:17-alpine
@@ -45,9 +43,6 @@ jobs:
       - name: Resolve Go modules and checksums
         working-directory: backend
         run: go mod tidy -diff
-      - name: Format Go source
-        working-directory: backend
-        run: find . -type f -name '*.go' -print0 | xargs -0 gofmt -w
       - name: Run backend tests with race detector and coverage
         working-directory: backend
         run: go test -race -coverprofile=coverage.out ./...
@@ -60,16 +55,6 @@ jobs:
       - name: Print backend coverage
         working-directory: backend
         run: go tool cover -func=coverage.out
-      - name: Persist gofmt changes on main when required
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        run: |
-          if ! git diff --quiet -- backend; then
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add backend
-            git commit -m "style(backend): apply gofmt [skip ci]"
-            git push origin HEAD:main
-          fi
       - name: Upload backend coverage and module metadata
         if: always() && hashFiles('backend/coverage.out') != ''
         uses: actions/upload-artifact@v4
