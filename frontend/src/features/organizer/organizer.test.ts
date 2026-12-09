@@ -1,6 +1,8 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { useOptionalAuth } from '@/app/providers/auth-provider';
+import { OrganizerPage } from '@/features/organizer/pages/organizer-page';
 import {
   buildOrganizerEventQuery,
   createOrganizerEvent,
@@ -11,6 +13,12 @@ import {
 } from '@/features/organizer/api';
 import type { CampusEvent, EventInput } from '@/shared/types/common';
 import { EventForm } from '@/features/organizer/components/event-form';
+
+vi.mock('@/app/providers/auth-provider', () => ({
+  useOptionalAuth: vi.fn(),
+}));
+
+const mockedAuth = vi.mocked(useOptionalAuth);
 
 const event: CampusEvent = {
   id: 'event-1',
@@ -44,7 +52,10 @@ function success(data: unknown, pagination?: unknown): Response {
 }
 
 describe('organizer API and workflow', () => {
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    mockedAuth.mockReset();
+  });
 
   it('builds status and category filters without unsupported parameters', () => {
     const query = new URLSearchParams(buildOrganizerEventQuery({
@@ -114,6 +125,32 @@ describe('organizer API and workflow', () => {
     expect(options.method).toBe('POST');
     expect(options.body).toBeUndefined();
     expect(new Headers(options.headers).get('X-CSRF-Token')).toBe('csrf-current');
+  });
+
+  it('does not offer coordinator operations when no organization is assigned', () => {
+    mockedAuth.mockReturnValue({
+      user: {
+        id: 'organizer-1',
+        email: 'unassigned@example.test',
+        fullName: 'Unassigned Coordinator',
+        group: null,
+        organizationId: null,
+        role: 'organizer',
+        createdAt: '2026-01-01T00:00:00Z',
+      },
+      role: 'organizer',
+      csrfToken: null,
+    } as ReturnType<typeof useOptionalAuth>);
+
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    const html = renderToStaticMarkup(createElement(OrganizerPage));
+
+    expect(html).toContain('Организация не назначена');
+    expect(html).toContain('До назначения недоступны управление мероприятиями');
+    expect(html).not.toContain('Создать мероприятие');
+    expect(html).not.toContain('Мероприятий пока нет');
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it('renders the event form with limits matching the backend contract', () => {

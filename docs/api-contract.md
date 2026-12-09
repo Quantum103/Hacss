@@ -280,7 +280,7 @@ Query: page, pageSize, optional status=active|cancelled, sort=createdAt, order=a
 | GET | `/api/v1/organizer/events/{eventID}/registrations` | Участники | organizer-владелец |
 | GET | `/api/v1/organizer/events/{eventID}/registrations/export.csv` | CSV участников | organizer-владелец |
 
-Каждый маршрут проверяет `events.organizer_id = current_user.id` на Backend. При чужом UUID вернуть 404. Нельзя проверять ownership только в frontend или общим middleware роли organizer.
+Каждый маршрут требует действующую сессию с ролью `organizer` и ненулевой `organization_id`, назначенный администратором; иначе Backend возвращает 403 `organization_required`. После этой проверки каждый event route и каждый route участников/CSV проверяет `events.organizer_id = current_user.id` на Backend. При чужом или скрытом UUID вернуть 404. Организаторы одной организации не получают доступ к мероприятиям друг друга. Нельзя проверять организацию или ownership только во frontend или только общим middleware роли organizer.
 
 ### 7.1 POST /organizer/events
 
@@ -447,12 +447,12 @@ reason обязателен и не пустой после trim. В транз�
 | GET auth/me, GET auth/csrf, POST auth/logout | Нет | Да | Да | Да | Да |
 | GET me/registrations, GET events/{id}/registrations/me | Нет | Да | Нет | Нет | Нет |
 | POST/DELETE events/{id}/registrations | Нет | Да | Нет | Нет | Нет |
-| /organizer/events/** | Нет | Нет | Только свои | Нет | Нет |
+| /organizer/events/** | Нет | Нет | Назначенная организация + только мероприятия текущего координатора | Нет | Нет |
 | /admin/events/** (включая registrations и export.csv) | Нет | Нет | Нет | Нет | Да |
 | /admin/organizations/**, /admin/groups/**, /admin/curators, /admin/organizers/** | Нет | Нет | Нет | Нет | Да |
 | /curator/dashboard | Нет | Нет | Нет | Только собственные назначенные группы | Нет |
 
-Admin не получает права регистрироваться как student; отдельного admin registration endpoint нет. Организаторские ownership checks выполняются в каждой операции чтения/изменения/экспорта.
+Admin не получает права регистрироваться как student; отдельного admin registration endpoint нет. Все операции координатора с мероприятиями, участниками и CSV требуют, чтобы администратор назначил аккаунту организацию; без неё Backend возвращает 403 `organization_required`. Назначение организации является условием допуска к coordinator API, но не предоставляет общий доступ к мероприятиям организации: каждый event endpoint и endpoint участников/CSV дополнительно ограничивает ресурс по `events.organizer_id = current_user.id`. Чужой event UUID возвращает 404 даже координатору той же организации.
 
 ## 10. Форматы фильтров, сортировки и пагинации
 

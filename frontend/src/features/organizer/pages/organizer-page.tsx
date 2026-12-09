@@ -81,6 +81,14 @@ export function OrganizerPage() {
 
   useEffect(() => {
     const controller = new AbortController();
+    if (!organizationID) {
+      setEvents([]);
+      setTotalPages(1);
+      setListError(null);
+      setLoading(false);
+      return () => controller.abort();
+    }
+
     setLoading(true);
     setListError(null);
     void listOrganizerEvents({ status, page, pageSize: 10, sort: 'updatedAt', order: 'desc' }, controller.signal)
@@ -99,7 +107,7 @@ export function OrganizerPage() {
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [status, page, reload]);
+  }, [organizationID, status, page, reload]);
 
   useEffect(() => {
     if (!detailsID) return;
@@ -120,12 +128,14 @@ export function OrganizerPage() {
   }, [detailsID, detailsReload]);
 
   const openCreate = () => {
+    if (!organizationID) return;
     setEditing(null);
     setFormError(null);
     setFormOpen(true);
   };
 
   const openEdit = async (eventID: string) => {
+    if (!organizationID) return;
     setFormError(null);
     setEditing(null);
     setFormLoading(true);
@@ -148,6 +158,7 @@ export function OrganizerPage() {
   };
 
   const saveEvent = async (payload: EventInput) => {
+    if (!organizationID) throw new Error('Организация не назначена. Обратитесь к администратору.');
     if (!csrfToken) throw new Error('CSRF-токен отсутствует. Обновите страницу и войдите снова.');
     if (formLoading) return;
     setFormLoading(true);
@@ -175,8 +186,9 @@ export function OrganizerPage() {
   };
 
   const submitEvent = async (event: CampusEvent) => {
-    if (!csrfToken || actionID !== null) {
-      if (!csrfToken) setActionError('CSRF-токен отсутствует. Обновите страницу и войдите снова.');
+    if (!organizationID || !csrfToken || actionID !== null) {
+      if (!organizationID) setActionError('Организация не назначена. Обратитесь к администратору.');
+      else if (!csrfToken) setActionError('CSRF-токен отсутствует. Обновите страницу и войдите снова.');
       return;
     }
     setActionID(event.id);
@@ -212,8 +224,8 @@ export function OrganizerPage() {
               Управляйте своими мероприятиями, проверяйте их статусы и работайте со списками участников.
             </p>
           </div>
-          {!formOpen && (
-            <Button onClick={openCreate} disabled={loading || formLoading || actionID !== null} className="gap-2">
+          {organizationID && !formOpen && (
+            <Button onClick={openCreate> disabled={loading || formLoading || actionID !== null} className="gap-2">
               <CalendarPlus className="size-4" aria-hidden="true" /> Создать мероприятие
             </Button>
           )}
@@ -250,7 +262,16 @@ export function OrganizerPage() {
           </div>
         )}
 
-        {formOpen && (
+        {!organizationID && (
+          <div className="mt-7 rounded-2xl border border-destructive/20 bg-destructive/5 p-5" role="alert">
+            <h2 className="font-semibold">Организация не назначена</h2>
+            <p className="mt-2 text-sm text-muted-foreground">
+              Администратор должен назначить вашей учётной записи организацию. До назначения недоступны управление мероприятиями и списками участников.
+            </p>
+          </div>
+        )}
+
+        {formOpen && organizationID && (
           <div className="mt-7">
             {formLoading && !editing ? (
               <LoadingState label="Загружаем мероприятие…" />
@@ -267,7 +288,7 @@ export function OrganizerPage() {
           </div>
         )}
 
-        {!formOpen && (
+        {!formOpen && organizationID && (
           <>
             <div className="mt-7 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border/70 bg-card p-4">
               <label className="flex items-center gap-3 text-sm">
