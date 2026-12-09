@@ -41,7 +41,7 @@ func TestRegisterValidatesAndCreatesStudentWithGroup(t *testing.T){
 }
 func TestRegisterRejectsMissingGroupAndInvalidFields(t *testing.T){
 	s:=newTestService(t,&fakeRepository{})
-	_,err:=s.Register(context.Background(),RegisterInput{FullName:"A",Email:"bad",Password:"short"})
+	_,err:=s.Register(context.Background(),RegisterInput{FullName:"",Email:"bad",Password:"short"})
 	var validation *ValidationError
 	if !errors.As(err,&validation){t.Fatalf("expected validation error, got %v",err)}
 	for _,key:=range []string{"fullName","group","email","password"}{if _,ok:=validation.Fields[key];!ok{t.Errorf("missing validation error for %s",key)}}

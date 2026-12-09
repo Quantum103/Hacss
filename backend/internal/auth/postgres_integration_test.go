@@ -110,7 +110,7 @@ func TestPostgresAuthIntegration(t *testing.T) {
 	expired, err := service.Register(ctx, RegisterInput{FullName: "Expired Student", Group: "CS-03", Email: "expired@example.edu", Password: "long-enough-password"})
 	if err != nil { t.Fatal(err) }
 	expiredHash := hashToken(expired.Token)
-	if _, err := pool.Exec(ctx, "UPDATE sessions SET expires_at=clock_timestamp()-interval '1 second' WHERE token_hash=$1", expiredHash); err != nil { t.Fatal(err) }
+	if _, err := pool.Exec(ctx, "UPDATE sessions SET created_at=clock_timestamp()-interval '2 seconds', expires_at=clock_timestamp()-interval '1 second' WHERE token_hash=$1", expiredHash); err != nil { t.Fatal(err) }
 	if _, err := service.Authenticate(ctx, expired.Token); !errors.Is(err, ErrInvalidSession) { t.Fatalf("expired session was accepted: %v", err) }
 
 	// Verify privileged account creation before rolling back the group migration.
