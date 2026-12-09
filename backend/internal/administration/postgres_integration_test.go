@@ -499,7 +499,11 @@ func TestOrganizerInvitationLifecycle(t *testing.T) {
 		t.Fatalf("create expiry test invite: %d %s", expiredResponse.Code, expiredResponse.Body.String())
 	}
 	expiredInvite := readData[administration.CreatedOrganizerInvite](t, expiredResponse)
-	if _, err := f.pool.Exec(context.Background(), "UPDATE organizer_invites SET expires_at=clock_timestamp()-interval '1 second' WHERE id=$1", expiredInvite.Invite.ID); err != nil {
+	if _, err := f.pool.Exec(context.Background(),
+		"UPDATE organizer_invites SET created_at=clock_timestamp()-interval '2 hours', "+
+			"expires_at=clock_timestamp()-interval '1 second' WHERE id=$1",
+		expiredInvite.Invite.ID,
+	); err != nil {
 		t.Fatal(err)
 	}
 	expiredInspect := f.request(http.MethodPost, "/auth/organizer-invites/inspect",
