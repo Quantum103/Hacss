@@ -1,3 +1,5 @@
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   buildOrganizerEventQuery,
@@ -8,6 +10,7 @@ import {
   updateOrganizerEvent,
 } from '@/features/organizer/api';
 import type { CampusEvent, EventInput } from '@/shared/types/common';
+import { EventForm } from '@/features/organizer/components/event-form';
 
 const event: CampusEvent = {
   id: 'event-1',
@@ -111,6 +114,21 @@ describe('organizer API and workflow', () => {
     expect(options.method).toBe('POST');
     expect(options.body).toBeUndefined();
     expect(new Headers(options.headers).get('X-CSRF-Token')).toBe('csrf-current');
+  });
+
+  it('renders the event form with limits matching the backend contract', () => {
+    const html = renderToStaticMarkup(createElement(EventForm, {
+      event,
+      onCancel: vi.fn(),
+      onSave: vi.fn().mockResolvedValue(undefined),
+    }));
+
+    expect(html).toContain('Редактировать мероприятие');
+    expect(html).toMatch(/maxlength="160"/i);
+    expect(html).toMatch(/maxlength="255"/i);
+    expect(html).toMatch(/maxlength="10000"/i);
+    expect(html).toContain('Дата и время начала');
+    expect(html).toContain('Вместимость');
   });
 
   it('propagates Backend error envelopes instead of hiding them', async () => {

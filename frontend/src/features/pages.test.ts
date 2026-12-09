@@ -47,14 +47,23 @@ describe('CAMPUS pages', () => {
 
   it.each([
     [StudentPage, 'Твоя активность — в одном месте'],
-    [OrganizerPage, 'Создавай события, которые объединяют'],
+    [OrganizerPage, 'Панель координатора'],
     [AdminPage, 'Порядок в афише начинается здесь'],
-  ])('renders the %s workspace placeholder', (Page, heading) => {
+  ])('renders the %s workspace', (Page, heading) => {
     const html = renderPage(createElement(Page));
 
     expect(html).toContain(heading);
   });
  
+  it('renders coordinator organization information and event loading state', () => {
+    const html = renderPage(createElement(OrganizerPage));
+
+    expect(html).toContain('Мои мероприятия');
+    expect(html).toContain('Организация не назначена. Обратитесь к администратору.');
+    expect(html).toContain('Загружаем доступные мероприятия');
+    expect(html).toContain('Создать мероприятие');
+  });
+
   it('renders the curator dashboard with its loading state', () => {
     const html = renderPage(createElement(CuratorPage));
 

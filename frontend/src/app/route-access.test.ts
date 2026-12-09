@@ -54,3 +54,21 @@ describe('curator route access', () => {
     });
   });
 });
+
+
+describe('coordinator route access', () => {
+  it('allows the existing organizer role to open the coordinator workspace', () => {
+    expect(resolveProtectedRoute(false, null, 'organizer', 'organizer')).toEqual({ kind: 'allow' });
+  });
+
+  it.each([
+    ['student', '/student'],
+    ['curator', '/curator'],
+    ['admin', '/admin'],
+  ] as const)('redirects %s away from the coordinator workspace', (role, homePath) => {
+    expect(resolveProtectedRoute(false, null, role, 'organizer')).toEqual({
+      kind: 'redirect',
+      to: homePath,
+    });
+  });
+});

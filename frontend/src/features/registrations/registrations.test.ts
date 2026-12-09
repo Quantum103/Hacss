@@ -256,6 +256,17 @@ describe('organizer and admin participant API', () => {
     expect(anchor.remove).toHaveBeenCalledOnce();
   });
 
+  it('propagates an ownership 404 when CSV export is requested for another organizer event', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(errorResponse('not_found', 'Not found.', 404));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(downloadEventParticipantsCsv('organizer', 'foreign-event', 'active')).rejects.toMatchObject({
+      status: 404,
+      code: 'not_found',
+    });
+    expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/v1/organizer/events/foreign-event/registrations/export.csv?status=active');
+  });
+
   it('does not treat a failed participant request as an empty list', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(errorResponse('not_found', 'Not found.', 404)));
 
