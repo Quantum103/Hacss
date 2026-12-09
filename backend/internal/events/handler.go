@@ -298,7 +298,7 @@ func eventIDFromRequest(r *http.Request) (string, error) {
 }
 
 func writeData(w http.ResponseWriter, status int, value any) {
-	writeJSON(w, status, map[string]any{"data": value})
+	WriteJSON(w, status, map[string]any{"data": value})
 }
 
 func writePage(w http.ResponseWriter, status int, result []Event, filter Filter, total int) {
@@ -306,7 +306,7 @@ func writePage(w http.ResponseWriter, status int, result []Event, filter Filter,
 	if total > 0 {
 		totalPages = (total + filter.PageSize - 1) / filter.PageSize
 	}
-	writeJSON(w, status, map[string]any{
+	WriteJSON(w, status, map[string]any{
 		"data": result,
 		"pagination": Pagination{Page: filter.Page, PageSize: filter.PageSize, TotalItems: total, TotalPages: totalPages},
 	})
