@@ -383,7 +383,7 @@ func TestAdminOrganizationGroupAndCuratorManagement(t *testing.T) {
 	}
 }
 
-func TestAdminCreatesCuratorAndCuratorCanSignInByFullName(t *testing.T) {
+func TestAdminCreatesCuratorAndStudentsRegisterByGroupNumber(t *testing.T) {
 	f := newTestFixture(t)
 	password := "curator-password-123"
 
@@ -427,15 +427,15 @@ func TestAdminCreatesCuratorAndCuratorCanSignInByFullName(t *testing.T) {
 		t.Fatalf("wrong curator assigned to typed group: got %s want %s", assignedCuratorID, item.ID)
 	}
 
-	publicCurators := readData[[]administration.GroupOption](t, f.request(http.MethodGet, "/curators", "", "", ""))
+	publicGroups := readData[[]administration.GroupOption](t, f.request(http.MethodGet, "/groups", "", "", ""))
 	found := false
-	for _, option := range publicCurators {
-		if option.ID == groupID && option.Name == item.FullName {
+	for _, option := range publicGroups {
+		if option.ID == groupID && option.Name == item.GroupName {
 			found = true
 		}
 	}
 	if !found {
-		t.Fatalf("public registration list must expose the curator's full name: %+v", publicCurators)
+		t.Fatalf("public group list must expose the administrator-entered group label: %+v", publicGroups)
 	}
 
 	login := f.request(http.MethodPost, "/auth/login",
@@ -459,10 +459,26 @@ func TestAdminCreatesCuratorAndCuratorCanSignInByFullName(t *testing.T) {
 	}
 
 	studentRegistration := f.request(http.MethodPost, "/auth/register",
-		`{"fullName":"Новый студент","group":"`+item.FullName+`","email":"new-curator-student@example.test","password":"student-password-123"}`,
+		`{"fullName":"Новый студент","group":"`+item.GroupName+`","email":"new-curator-student@example.test","password":"student-password-123"}`,
 		"", "")
 	if studentRegistration.Code != http.StatusCreated {
-		t.Fatalf("student must be able to register by selecting the curator FIO: %d %s", studentRegistration.Code, studentRegistration.Body.String())
+		t.Fatalf("student must be able to register by entering the group number: %d %s", studentRegistration.Code, studentRegistration.Body.String())
+	}
+	registered := readData[struct {
+		User auth.User `json:"user"`
+	}](t, studentRegistration).User
+	if registered.Group == nil || *registered.Group != item.GroupName || registered.GroupID == nil || *registered.GroupID != groupID {
+		t.Fatalf("student response must expose the group label and group ID, not curator full name: %+v", registered)
+	}
+	var registeredCuratorID string
+	if err := f.pool.QueryRow(context.Background(),
+		"SELECT a.curator_id::text FROM users s JOIN curator_group_assignments a ON a.student_group_id=s.student_group_id WHERE s.id=$1",
+		registered.ID,
+	).Scan(&registeredCuratorID); err != nil {
+		t.Fatalf("student must be internally linked to the curator assigned to the group: %v", err)
+	}
+	if registeredCuratorID != item.ID {
+		t.Fatalf("wrong curator linked to registered student: got %s want %s", registeredCuratorID, item.ID)
 	}
 	dashboard = f.request(http.MethodGet, "/curator/dashboard", "", curatorCookie, "")
 	if dashboard.Code != http.StatusOK {
@@ -472,7 +488,7 @@ func TestAdminCreatesCuratorAndCuratorCanSignInByFullName(t *testing.T) {
 	if dashboardData.Statistics.StudentCount != 1 || len(dashboardData.Groups) != 1 ||
 		dashboardData.Groups[0].Name != "ИС-21" || len(dashboardData.Groups[0].Students) != 1 ||
 		dashboardData.Groups[0].Students[0].FullName != "Новый студент" {
-		t.Fatalf("student registered under curator FIO must appear in this curator's dashboard: %+v", dashboardData)
+		t.Fatalf("student registered by group number must appear under this curator's group: %+v", dashboardData)
 	}
 
 	duplicate := f.request(http.MethodPost, "/admin/curators",
@@ -483,10 +499,14 @@ func TestAdminCreatesCuratorAndCuratorCanSignInByFullName(t *testing.T) {
 	}
 }
 
-func TestPublicRegistrationRequiresAdminManagedStudentGroup(t *testing.T) {
+func TestPublicRegistrationRequiresCuratorAssignedStudentGroup(t *testing.T) {
 	f := newTestFixture(t)
+	unassigned := f.request(http.MethodPost, "/admin/groups", `{"name":"UNASSIGNED-99"}`, f.adminCookie, f.adminCSRF)
+	if unassigned.Code != http.StatusCreated {
+		t.Fatalf("create unassigned group fixture: %d %s", unassigned.Code, unassigned.Body.String())
+	}
 	request := httptest.NewRequest(http.MethodPost, "/api/v1/auth/register",
-		bytes.NewBufferString(`{"fullName":"New Student","group":"UNLISTED-99","email":"new-student@example.test","password":"long-enough-password"}`))
+		bytes.NewBufferString(`{"fullName":"New Student","group":"UNASSIGNED-99","email":"new-student@example.test","password":"long-enough-password"}`))
 	request.Header.Set("Origin", testOrigin)
 	request.Header.Set("Content-Type", "application/json")
 	recorder := httptest.NewRecorder()
