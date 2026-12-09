@@ -1,10 +1,9 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useState, type FormEvent } from 'react';
 import { Eye, EyeOff, LoaderCircle } from 'lucide-react';
 import { Link, useNavigate } from 'react-router';
 import { useOptionalAuth } from '@/app/providers/auth-provider';
 import { getRoleHomePath } from '@/app/route-access';
 import { authErrorMessage, SessionEstablishmentError } from '@/features/auth/auth-session';
-import { listStudentGroups, type StudentGroupOption } from '@/features/auth/api';
 import {
   serverFieldErrors,
   toRegisterPayload,
@@ -33,37 +32,11 @@ export function RegisterPage() {
   const isLoading = auth?.isLoading ?? false;
   const navigate = useNavigate();
   const [values, setValues] = useState(initialValues);
-  const [groups, setGroups] = useState<StudentGroupOption[]>([]);
-  const [groupsLoading, setGroupsLoading] = useState(true);
-  const [groupsError, setGroupsError] = useState<string | null>(null);
-  const [groupsReload, setGroupsReload] = useState(0);
   const [errors, setErrors] = useState<FieldErrors<RegistrationField>>({});
   const [formError, setFormError] = useState<string | null>(null);
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmation, setShowConfirmation] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    setGroupsLoading(true);
-    setGroupsError(null);
-    void listStudentGroups(controller.signal)
-      .then((items) => {
-        if (controller.signal.aborted) return;
-        setGroups(items);
-        setValues((current) => ({
-          ...current,
-          group: items.some((item) => item.name === current.group) ? current.group : (items[0]?.name ?? ''),
-        }));
-      })
-      .catch((error: unknown) => {
-        if (!controller.signal.aborted) setGroupsError(authErrorMessage(error));
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setGroupsLoading(false);
-      });
-    return () => controller.abort();
-  }, [groupsReload]);
 
   const updateField = (field: RegistrationField, value: string) => {
     setValues((current) => ({ ...current, [field]: value }));
@@ -136,32 +109,22 @@ export function RegisterPage() {
             </div>
 
             <div>
-              <label htmlFor="register-group" className="text-sm font-medium">Куратор</label>
-              <select
+              <label htmlFor="register-group" className="text-sm font-medium">Номер группы</label>
+              <Input
                 id="register-group"
-                className="mt-1.5 flex h-11 w-full rounded-xl border border-input bg-background px-3.5 py-2 text-sm shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
+                className={inputClass}
+                autoComplete="off"
+                placeholder="Например, ИС-21"
                 value={values.group}
                 onChange={(event) => updateField('group', event.target.value)}
                 aria-invalid={Boolean(errors.group)}
-                aria-describedby={errors.group ? 'register-group-error' : undefined}
-                disabled={submitting || groupsLoading || groups.length === 0}
+                aria-describedby={errors.group ? 'register-group-error' : 'register-group-hint'}
+                disabled={submitting}
                 required
-              >
-                <option value="" disabled>Выберите куратора</option>
-                {groups.map((group) => <option key={group.id} value={group.name}>{group.name}</option>)}
-              </select>
-              {groupsLoading && <p className="mt-1 text-xs text-muted-foreground">Загружаем список кураторов…</p>}
-              {groupsError && (
-                <div className="mt-1 flex items-center justify-between gap-3 text-xs text-destructive" role="alert">
-                  <span>{groupsError}</span>
-                  <button type="button" className="font-semibold underline underline-offset-2" onClick={() => setGroupsReload((value) => value + 1)}>
-                    Повторить
-                  </button>
-                </div>
-              )}
-              {!groupsLoading && !groupsError && groups.length === 0 && (
-                <p className="mt-1 text-xs text-muted-foreground">Администратор ещё не добавил кураторов.</p>
-              )}
+              />
+              <p id="register-group-hint" className="mt-1 text-xs text-muted-foreground">
+                Введите номер группы, который администратор указал при создании вашего куратора.
+              </p>
               {errors.group && <p id="register-group-error" className="mt-1 text-xs text-destructive" role="alert">{errors.group}</p>}
             </div>
 
@@ -251,7 +214,7 @@ export function RegisterPage() {
               </p>
             )}
 
-            <Button className="mt-1 w-full" size="lg" type="submit" disabled={submitting || groupsLoading || Boolean(groupsError) || groups.length === 0}>
+            <Button className="mt-1 w-full" size="lg" type="submit" disabled={submitting}>
               {submitting && <LoaderCircle className="mr-2 size-4 animate-spin" aria-hidden="true" />}
               {submitting ? 'Создаём аккаунт…' : 'Зарегистрироваться'}
             </Button>
