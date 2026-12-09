@@ -5,6 +5,7 @@ import "errors"
 var (
 	ErrNotFound           = errors.New("record not found")
 	ErrEmailAlreadyExists = errors.New("email already exists")
+	ErrStudentGroupNotFound = errors.New("student group not found")
 	ErrInvalidSession     = errors.New("session is invalid")
 	ErrInvalidCSRF        = errors.New("csrf token is invalid")
 	ErrInvalidCredentials = errors.New("credentials are invalid")

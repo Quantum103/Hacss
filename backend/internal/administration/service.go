@@ -31,6 +31,10 @@ func normalizeName(value string, maxRunes int, field string) (string, error) {
 	return value, nil
 }
 
+func (s *Service) ListPublicGroups(ctx context.Context) ([]GroupOption, error) {
+	return s.repository.ListPublicGroups(ctx)
+}
+
 func (s *Service) ListOrganizations(ctx context.Context, actorID string) ([]Organization, error) {
 	return s.repository.ListOrganizations(ctx, actorID)
 }

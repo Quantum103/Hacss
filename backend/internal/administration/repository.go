@@ -13,6 +13,7 @@ import (
 )
 
 type Repository interface {
+	ListPublicGroups(context.Context) ([]GroupOption, error)
 	ListOrganizations(context.Context, string) ([]Organization, error)
 	CreateOrganization(context.Context, string, string) (Organization, error)
 	UpdateOrganization(context.Context, string, string, string) (Organization, error)
@@ -62,6 +63,26 @@ func beginAdminTx(ctx context.Context, pool *pgxpool.Pool, actorID string) (pgx.
 		return nil, err
 	}
 	return tx, nil
+}
+
+func (r *PostgresRepository) ListPublicGroups(ctx context.Context) ([]GroupOption, error) {
+	rows, err := r.pool.Query(ctx, "SELECT id::text,name FROM student_groups ORDER BY lower(name),id")
+	if err != nil {
+		return nil, fmt.Errorf("list public student groups: %w", err)
+	}
+	defer rows.Close()
+	items := make([]GroupOption, 0)
+	for rows.Next() {
+		var item GroupOption
+		if err := rows.Scan(&item.ID, &item.Name); err != nil {
+			return nil, fmt.Errorf("scan public student group: %w", err)
+		}
+		items = append(items, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate public student groups: %w", err)
+	}
+	return items, nil
 }
 
 func (r *PostgresRepository) ListOrganizations(ctx context.Context, actorID string) ([]Organization, error) {
@@ -127,6 +148,9 @@ func (r *PostgresRepository) UpdateOrganization(ctx context.Context, actorID, or
 	}
 	if err != nil {
 		return Organization{}, translateWriteError(err, "organizations_name_lower_unique", "organization_already_exists")
+	}
+	if err := tx.QueryRow(ctx, "SELECT COUNT(*)::int FROM users WHERE organization_id=$1 AND role='organizer'", item.ID).Scan(&item.OrganizerCount); err != nil {
+		return Organization{}, fmt.Errorf("count assigned organizers: %w", err)
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return Organization{}, fmt.Errorf("commit organization update: %w", err)
@@ -208,6 +232,10 @@ func (r *PostgresRepository) UpdateGroup(ctx context.Context, actorID, groupID, 
 	}
 	if _, err := tx.Exec(ctx, "UPDATE users SET student_group=$2 WHERE student_group_id=$1", groupID, name); err != nil {
 		return StudentGroup{}, fmt.Errorf("synchronize student group labels: %w", err)
+	}
+	item, err = scanGroupWithCurator(ctx, tx, groupID)
+	if err != nil {
+		return StudentGroup{}, err
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return StudentGroup{}, fmt.Errorf("commit group update: %w", err)

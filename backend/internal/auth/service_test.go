@@ -20,11 +20,15 @@ type fakeRepository struct {
 	emailExists  bool
 	createdRole  Role
 	createdGroup string
+	missingGroup bool
 	csrfHash     []byte
 	revoked      bool
 }
 
 func (f *fakeRepository) CreateStudentWithSession(_ context.Context, fullName, group, email, passwordHash string, _ SessionToCreate) (User, error) {
+	if f.missingGroup {
+		return User{}, ErrStudentGroupNotFound
+	}
 	if f.emailExists {
 		return User{}, ErrEmailAlreadyExists
 	}
@@ -122,5 +126,15 @@ func TestPrivilegedUserAllowsOrganizerCuratorOrAdmin(t *testing.T) {
 	}
 	if err := s.CreatePrivilegedUser(context.Background(), "Student", "student@example.edu", "long-enough-password", RoleStudent); err == nil {
 		t.Fatal("student role must not be accepted by privileged procedure")
+	}
+}
+
+func TestRegisterRejectsUnlistedStudentGroup(t *testing.T) {
+	s := newTestService(t, &fakeRepository{missingGroup: true})
+	_, err := s.Register(context.Background(), RegisterInput{
+		FullName: "Student", Group: "UNKNOWN-99", Email: "student@example.edu", Password: "long-enough-password",
+	})
+	if !errors.Is(err, ErrStudentGroupNotFound) {
+		t.Fatalf("expected unlisted group error, got %v", err)
 	}
 }

@@ -38,6 +38,13 @@ post_json() {
     --data-binary "$body" "$url" -o "$output" || { cat "$output" >&2 2>/dev/null || true; fail "POST $url failed"; }
 }
 
+put_json() {
+  local url="$1" cookie_jar="$2" csrf="$3" body="$4" output="$5"
+  curl --fail --silent --show-error --cookie "$cookie_jar" --cookie-jar "$cookie_jar" \
+    -X PUT -H "Origin: $ORIGIN" -H 'Content-Type: application/json' -H "X-CSRF-Token: $csrf" \
+    --data-binary "$body" "$url" -o "$output" || { cat "$output" >&2 2>/dev/null || true; fail "PUT $url failed"; }
+}
+
 login() {
   local email="$1" password="$2" cookie_jar="$3"
   local payload
@@ -68,14 +75,42 @@ echo 'Creating temporary administrator and organizer accounts...'
 ADMIN_EMAIL='campus-admin@example.test'
 ORGANIZER_EMAIL='campus-organizer@example.test'
 OTHER_ORGANIZER_EMAIL='campus-other-organizer@example.test'
+CURATOR_EMAIL='campus-curator@example.test'
 ADMIN_PASSWORD="$(openssl rand -hex 24)"
 ORGANIZER_PASSWORD="$(openssl rand -hex 24)"
 OTHER_ORGANIZER_PASSWORD="$(openssl rand -hex 24)"
+CURATOR_PASSWORD="$(openssl rand -hex 24)"
 STUDENT_PASSWORD="$(openssl rand -hex 24)"
 STUDENT_EMAIL="campus-student-$(date +%s)-${RANDOM}@example.test"
 create_privileged_user admin "$ADMIN_EMAIL" 'CAMPUS CI Admin' "$ADMIN_PASSWORD"
 create_privileged_user organizer "$ORGANIZER_EMAIL" 'CAMPUS CI Organizer' "$ORGANIZER_PASSWORD"
 create_privileged_user organizer "$OTHER_ORGANIZER_EMAIL" 'CAMPUS CI Other Organizer' "$OTHER_ORGANIZER_PASSWORD"
+create_privileged_user curator "$CURATOR_EMAIL" 'CAMPUS CI Curator' "$CURATOR_PASSWORD"
+
+ADMIN_COOKIE="$TMP_DIR/admin.cookies"
+ORGANIZER_COOKIE="$TMP_DIR/organizer.cookies"
+OTHER_ORGANIZER_COOKIE="$TMP_DIR/other-organizer.cookies"
+login "$ADMIN_EMAIL" "$ADMIN_PASSWORD" "$ADMIN_COOKIE"
+ADMIN_CSRF="$(cat "$TMP_DIR/csrf-admin.cookies.txt")"
+
+echo 'Creating a group, organization and role assignments...'
+GROUP_PAYLOAD='{"name":"CI-01"}'
+post_json "$BASE_URL/api/v1/admin/groups" "$ADMIN_COOKIE" "$ADMIN_CSRF" "$GROUP_PAYLOAD" "$TMP_DIR/group-create.json"
+GROUP_ID="$(jq -er '.data.id' "$TMP_DIR/group-create.json")"
+curl --fail --silent --show-error "$BASE_URL/api/v1/groups" | jq -e --arg group 'CI-01' '.data | any(.name == $group)' >/dev/null || fail 'public group list does not contain the admin-created group'
+ORGANIZATION_PAYLOAD='{"name":"CI Organization"}'
+post_json "$BASE_URL/api/v1/admin/organizations" "$ADMIN_COOKIE" "$ADMIN_CSRF" "$ORGANIZATION_PAYLOAD" "$TMP_DIR/organization-create.json"
+ORGANIZATION_ID="$(jq -er '.data.id' "$TMP_DIR/organization-create.json")"
+login "$ORGANIZER_EMAIL" "$ORGANIZER_PASSWORD" "$ORGANIZER_COOKIE"
+login "$OTHER_ORGANIZER_EMAIL" "$OTHER_ORGANIZER_PASSWORD" "$OTHER_ORGANIZER_COOKIE"
+ORGANIZER_CSRF="$(cat "$TMP_DIR/csrf-organizer.cookies.txt")"
+ORGANIZER_ID="$(curl --fail --silent --show-error --cookie "$ADMIN_COOKIE" "$BASE_URL/api/v1/admin/organizers" | jq -er --arg email "$ORGANIZER_EMAIL" '.data[] | select(.email == $email) | .id')"
+CURATOR_ID="$(curl --fail --silent --show-error --cookie "$ADMIN_COOKIE" "$BASE_URL/api/v1/admin/curators" | jq -er --arg email "$CURATOR_EMAIL" '.data[] | select(.email == $email) | .id')"
+put_json "$BASE_URL/api/v1/admin/organizers/$ORGANIZER_ID/organization" "$ADMIN_COOKIE" "$ADMIN_CSRF" \
+  "$(jq -cn --arg id "$ORGANIZATION_ID" '{organizationId:$id}')" "$TMP_DIR/organizer-organization.json"
+put_json "$BASE_URL/api/v1/admin/groups/$GROUP_ID/curator" "$ADMIN_COOKIE" "$ADMIN_CSRF" \
+  "$(jq -cn --arg id "$CURATOR_ID" '{curatorId:$id}')" "$TMP_DIR/group-curator.json"
+jq -e --arg id "$CURATOR_ID" '.data.curator.id == $id' "$TMP_DIR/group-curator.json" >/dev/null || fail 'admin curator assignment failed'
 
 echo 'Registering a student and authenticating all roles...'
 STUDENT_COOKIE="$TMP_DIR/student.cookies"
@@ -88,13 +123,6 @@ curl --fail --silent --show-error --cookie "$STUDENT_COOKIE" "$BASE_URL/api/v1/a
 curl --fail --silent --show-error --cookie "$STUDENT_COOKIE" "$BASE_URL/api/v1/auth/csrf" | jq -er '.data.csrfToken' > "$TMP_DIR/student-csrf.txt"
 STUDENT_CSRF="$(cat "$TMP_DIR/student-csrf.txt")"
 
-ADMIN_COOKIE="$TMP_DIR/admin.cookies"
-ORGANIZER_COOKIE="$TMP_DIR/organizer.cookies"
-OTHER_ORGANIZER_COOKIE="$TMP_DIR/other-organizer.cookies"
-login "$ADMIN_EMAIL" "$ADMIN_PASSWORD" "$ADMIN_COOKIE"
-login "$ORGANIZER_EMAIL" "$ORGANIZER_PASSWORD" "$ORGANIZER_COOKIE"
-login "$OTHER_ORGANIZER_EMAIL" "$OTHER_ORGANIZER_PASSWORD" "$OTHER_ORGANIZER_COOKIE"
-ADMIN_CSRF="$(cat "$TMP_DIR/csrf-admin.cookies.txt")"
 ORGANIZER_CSRF="$(cat "$TMP_DIR/csrf-organizer.cookies.txt")"
 
 echo 'Creating a draft event, submitting it and approving it...'
@@ -130,6 +158,7 @@ echo 'Checking owner isolation and role enforcement...'
 expect_status 404 "$TMP_DIR/foreign-event.json" --cookie "$OTHER_ORGANIZER_COOKIE" "$BASE_URL/api/v1/organizer/events/$EVENT_ID"
 expect_status 404 "$TMP_DIR/foreign-participants.json" --cookie "$OTHER_ORGANIZER_COOKIE" "$BASE_URL/api/v1/organizer/events/$EVENT_ID/registrations"
 expect_status 403 "$TMP_DIR/student-admin.json" --cookie "$STUDENT_COOKIE" "$BASE_URL/api/v1/admin/events"
+expect_status 403 "$TMP_DIR/student-admin-groups.json" --cookie "$STUDENT_COOKIE" "$BASE_URL/api/v1/admin/groups"
 expect_status 403 "$TMP_DIR/student-organizer.json" --cookie "$STUDENT_COOKIE" -H "Origin: $ORIGIN" -H "X-CSRF-Token: $STUDENT_CSRF" \
   -H 'Content-Type: application/json' --data '{}' "$BASE_URL/api/v1/organizer/events"
 expect_status 401 "$TMP_DIR/unauthenticated.json" "$BASE_URL/api/v1/me/registrations"

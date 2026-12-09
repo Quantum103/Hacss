@@ -33,18 +33,20 @@ func (r *PostgresRepository) CreateStudentWithSession(ctx context.Context, fullN
 		return User{}, fmt.Errorf("begin registration transaction: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	// Keep the group registry in sync while preserving the existing registration
-	// form contract. Group names are case-insensitive and the first stored spelling
-	// becomes the canonical display value.
-	if _, err := tx.Exec(ctx, "INSERT INTO student_groups (name) VALUES ($1) ON CONFLICT DO NOTHING", group); err != nil {
-		return User{}, fmt.Errorf("ensure student group exists: %w", err)
+	var groupID, canonicalGroup string
+	err = tx.QueryRow(ctx, "SELECT id::text,name FROM student_groups WHERE lower(name)=lower($1)", group).Scan(&groupID, &canonicalGroup)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return User{}, ErrStudentGroupNotFound
+	}
+	if err != nil {
+		return User{}, fmt.Errorf("find registered student group: %w", err)
 	}
 
 	var user User
 	query := "INSERT INTO users (full_name, student_group, student_group_id, email, password_hash, role) " +
-		"SELECT $1, g.name, g.id, $3, $4, 'student' FROM student_groups g WHERE lower(g.name)=lower($2) " +
+		"VALUES ($1,$2,$3,$4,$5,'student') " +
 		"RETURNING id::text, email, full_name, student_group, student_group_id::text, organization_id::text, role, created_at"
-	err = tx.QueryRow(ctx, query, fullName, group, email, passwordHash).Scan(
+	err = tx.QueryRow(ctx, query, fullName, canonicalGroup, groupID, email, passwordHash).Scan(
 		&user.ID, &user.Email, &user.FullName, &user.Group, &user.GroupID, &user.OrganizationID, &user.Role, &user.CreatedAt,
 	)
 	if err != nil {

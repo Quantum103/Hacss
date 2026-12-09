@@ -80,6 +80,9 @@ func TestPostgresAuthIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	applyMigration("000003_add_role_foundation.up.sql")
+	if _, err := pool.Exec(ctx, "INSERT INTO student_groups (name) VALUES ('CS-01'),('CS-02'),('CS-03')"); err != nil {
+		t.Fatal(err)
+	}
 
 	var legacyGroup *string
 	if err := pool.QueryRow(ctx, "SELECT student_group FROM users WHERE email='legacy@example.edu'").Scan(&legacyGroup); err != nil {
@@ -103,6 +106,10 @@ func TestPostgresAuthIntegration(t *testing.T) {
 	service, err := NewService(repository, testHasher{})
 	if err != nil {
 		t.Fatal(err)
+	}
+
+	if _, err := service.Register(ctx, RegisterInput{FullName: "Unlisted Student", Group: "UNKNOWN-99", Email: "unknown-group@example.edu", Password: "long-enough-password"}); !errors.Is(err, ErrStudentGroupNotFound) {
+		t.Fatalf("registration must reject a group not created by an administrator: %v", err)
 	}
 
 	var wg sync.WaitGroup

@@ -65,6 +65,9 @@ func (s *Service) Register(ctx context.Context, input RegisterInput) (SessionRes
 	if errors.Is(err, ErrEmailAlreadyExists) {
 		return SessionResult{}, ErrEmailAlreadyExists
 	}
+	if errors.Is(err, ErrStudentGroupNotFound) {
+		return SessionResult{}, ErrStudentGroupNotFound
+	}
 	if err != nil {
 		return SessionResult{}, fmt.Errorf("register student: %w", err)
 	}

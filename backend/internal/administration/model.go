@@ -45,3 +45,8 @@ type Organizer struct {
 type CreateNameInput struct {
 	Name string
 }
+
+type GroupOption struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}

@@ -2,7 +2,6 @@ package administration
 
 import (
 	"net/http"
-	"unicode/utf8"
 
 	"github.com/Quantum103/Hacss/backend/internal/auth"
 	"github.com/Quantum103/Hacss/backend/internal/events"
@@ -21,6 +20,7 @@ func NewHandler(service *Service) (*Handler, error) {
 }
 
 func (h *Handler) MountRoutes(r chi.Router, authHandler *auth.Handler) {
+	r.Get("/groups", h.listPublicGroups)
 	if authHandler == nil {
 		return
 	}
@@ -39,6 +39,15 @@ func (h *Handler) MountRoutes(r chi.Router, authHandler *auth.Handler) {
 		protected.Get("/admin/organizers", h.listOrganizers)
 		protected.Put("/admin/organizers/{organizerID}/organization", authHandler.RequireCSRF(http.HandlerFunc(h.assignOrganizerOrganization)).ServeHTTP)
 	})
+}
+
+func (h *Handler) listPublicGroups(w http.ResponseWriter, r *http.Request) {
+	items, err := h.service.ListPublicGroups(r.Context())
+	if err != nil {
+		events.WriteError(w, r, err)
+		return
+	}
+	events.WriteJSON(w, http.StatusOK, map[string]any{"data": items})
 }
 
 func (h *Handler) listOrganizations(w http.ResponseWriter, r *http.Request) {
@@ -267,4 +276,3 @@ type organizationAssignmentRequest struct {
 	OrganizationID string `json:"organizationId"`
 }
 
-var _ = utf8.RuneCountInString

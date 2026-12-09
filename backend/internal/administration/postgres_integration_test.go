@@ -1,0 +1,384 @@
+package administration_test
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Quantum103/Hacss/backend/internal/administration"
+	"github.com/Quantum103/Hacss/backend/internal/auth"
+	"github.com/Quantum103/Hacss/backend/internal/config"
+	"github.com/Quantum103/Hacss/backend/internal/httpserver"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+const testOrigin = "https://campus.example.test"
+
+type testPinger struct{ pool *pgxpool.Pool }
+
+func (p testPinger) Ping(ctx context.Context) error { return p.pool.Ping(ctx) }
+
+type testFixture struct {
+	pool          *pgxpool.Pool
+	router        http.Handler
+	adminCookie   string
+	adminCSRF     string
+	studentCookie string
+	organizerCookie string
+	curatorCookie string
+	studentID     string
+	organizerID   string
+	curatorID     string
+}
+
+func newTestFixture(t *testing.T) *testFixture {
+	t.Helper()
+	dsn := os.Getenv("CAMPUS_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("set CAMPUS_TEST_DATABASE_URL to run administration PostgreSQL integration tests")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+
+	adminConfig, err := pgxpool.ParseConfig(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	adminPool, err := pgxpool.NewWithConfig(ctx, adminConfig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	random := make([]byte, 8)
+	if _, err := rand.Read(random); err != nil {
+		adminPool.Close()
+		t.Fatal(err)
+	}
+	schema := "campus_administration_test_" + hex.EncodeToString(random)
+	if _, err := adminPool.Exec(ctx, "CREATE SCHEMA "+schema); err != nil {
+		adminPool.Close()
+		t.Fatal(err)
+	}
+	testConfig, err := pgxpool.ParseConfig(dsn)
+	if err != nil {
+		_, _ = adminPool.Exec(context.Background(), "DROP SCHEMA "+schema+" CASCADE")
+		adminPool.Close()
+		t.Fatal(err)
+	}
+	testConfig.ConnConfig.RuntimeParams["search_path"] = schema
+	pool, err := pgxpool.NewWithConfig(ctx, testConfig)
+	if err != nil {
+		_, _ = adminPool.Exec(context.Background(), "DROP SCHEMA "+schema+" CASCADE")
+		adminPool.Close()
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		pool.Close()
+		_, _ = adminPool.Exec(context.Background(), "DROP SCHEMA "+schema+" CASCADE")
+		adminPool.Close()
+	})
+
+	for _, name := range []string{
+		"000001_initial_schema.up.sql",
+		"000002_add_student_group.up.sql",
+		"000003_add_role_foundation.up.sql",
+	} {
+		raw, err := os.ReadFile(filepath.Join("..", "..", "migrations", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, statement := range strings.Split(string(raw), ";") {
+			statement = strings.TrimSpace(statement)
+			if statement == "" {
+				continue
+			}
+			if _, err := pool.Exec(ctx, statement); err != nil {
+				t.Fatalf("apply migration %s: %v", name, err)
+			}
+		}
+	}
+
+	var groupID string
+	if err := pool.QueryRow(ctx, "INSERT INTO student_groups (name) VALUES ('CS-01') RETURNING id::text").Scan(&groupID); err != nil {
+		t.Fatal(err)
+	}
+	insertUser := func(name, email, role string, studentGroup *string) string {
+		t.Helper()
+		var id string
+		var group any
+		var groupIDValue any
+		if studentGroup != nil {
+			group = *studentGroup
+			groupIDValue = groupID
+		}
+		err := pool.QueryRow(ctx,
+			"INSERT INTO users (full_name,student_group,student_group_id,email,password_hash,role) "+
+				"VALUES ($1,$2,$3,$4,'integration-test-hash',$5) RETURNING id::text",
+			name, group, groupIDValue, email, role,
+		).Scan(&id)
+		if err != nil {
+			t.Fatalf("insert %s user: %v", role, err)
+		}
+		return id
+	}
+	studentGroup := "CS-01"
+	fixture := &testFixture{pool: pool}
+	fixture.studentID = insertUser("Student", "student@example.test", "student", &studentGroup)
+	fixture.organizerID = insertUser("Organizer", "organizer@example.test", "organizer", nil)
+	fixture.curatorID = insertUser("Curator", "curator@example.test", "curator", nil)
+	adminID := insertUser("Administrator", "admin@example.test", "admin", nil)
+
+	authService, err := auth.NewService(auth.NewPostgresRepository(pool), auth.Argon2idHasher{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	authHandler := auth.NewHandler(authService, config.SecurityConfig{
+		AllowedOrigins: []string{testOrigin}, SessionCookieName: "campus_session",
+	})
+	administrationRepository, err := administration.NewPostgresRepository(pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	administrationService, err := administration.NewService(administrationRepository)
+	if err != nil {
+		t.Fatal(err)
+	}
+	administrationHandler, err := administration.NewHandler(administrationService)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixture.router = httpserver.NewRouter(
+		slog.New(slog.NewTextHandler(io.Discard, nil)),
+		testPinger{pool: pool},
+		time.Second,
+		httpserver.RouterOptions{
+			AllowedOrigins: []string{testOrigin},
+			AuthHandler: authHandler,
+			AdministrationHandler: administrationHandler,
+		},
+	)
+	fixture.adminCookie, fixture.adminCSRF = createSession(t, pool, adminID)
+	fixture.studentCookie, _ = createSession(t, pool, fixture.studentID)
+	fixture.organizerCookie, _ = createSession(t, pool, fixture.organizerID)
+	fixture.curatorCookie, _ = createSession(t, pool, fixture.curatorID)
+	return fixture
+}
+
+func createSession(t *testing.T, pool *pgxpool.Pool, userID string) (string, string) {
+	t.Helper()
+	tokenBytes := make([]byte, 32)
+	csrfBytes := make([]byte, 32)
+	if _, err := rand.Read(tokenBytes); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rand.Read(csrfBytes); err != nil {
+		t.Fatal(err)
+	}
+	token := base64.RawURLEncoding.EncodeToString(tokenBytes)
+	csrf := base64.RawURLEncoding.EncodeToString(csrfBytes)
+	tokenHash := sha256.Sum256([]byte(token))
+	csrfHash := sha256.Sum256([]byte(csrf))
+	_, err := pool.Exec(context.Background(),
+		"INSERT INTO sessions (user_id,token_hash,csrf_token_hash,expires_at) VALUES ($1,$2,$3,clock_timestamp()+interval '1 hour')",
+		userID, tokenHash[:], csrfHash[:],
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return token, csrf
+}
+
+func (f *testFixture) request(method, path, body, cookie, csrf string) *httptest.ResponseRecorder {
+	var reader io.Reader
+	if body != "" {
+		reader = bytes.NewBufferString(body)
+	}
+	req := httptest.NewRequest(method, "/api/v1"+path, reader)
+	if body != "" {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	req.Header.Set("Origin", testOrigin)
+	if cookie != "" {
+		req.AddCookie(&http.Cookie{Name: "campus_session", Value: cookie})
+	}
+	if csrf != "" {
+		req.Header.Set("X-CSRF-Token", csrf)
+	}
+	recorder := httptest.NewRecorder()
+	f.router.ServeHTTP(recorder, req)
+	return recorder
+}
+
+func readData[T any](t *testing.T, recorder *httptest.ResponseRecorder) T {
+	t.Helper()
+	var response struct {
+		Data T `json:"data"`
+	}
+	if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
+		t.Fatalf("decode response: %v; body=%s", err, recorder.Body.String())
+	}
+	return response.Data
+}
+
+func TestAdminOrganizationGroupAndCuratorManagement(t *testing.T) {
+	f := newTestFixture(t)
+
+	if got := f.request(http.MethodGet, "/admin/groups", "", "", ""); got.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated admin request: expected 401, got %d", got.Code)
+	}
+	for _, cookie := range []string{f.studentCookie, f.organizerCookie, f.curatorCookie} {
+		if got := f.request(http.MethodGet, "/admin/groups", "", cookie, ""); got.Code != http.StatusForbidden {
+			t.Fatalf("non-admin account must not read admin groups, got %d", got.Code)
+		}
+	}
+	if got := f.request(http.MethodPost, "/admin/groups", `{"name":"CS-02"}`, f.adminCookie, "invalid-csrf"); got.Code != http.StatusForbidden {
+		t.Fatalf("admin write without valid CSRF must be rejected, got %d", got.Code)
+	}
+
+	createdGroup := f.request(http.MethodPost, "/admin/groups", `{"name":"  CS-02  "}`, f.adminCookie, f.adminCSRF)
+	if createdGroup.Code != http.StatusCreated {
+		t.Fatalf("create group: expected 201, got %d: %s", createdGroup.Code, createdGroup.Body.String())
+	}
+	group := readData[administration.StudentGroup](t, createdGroup)
+	if group.Name != "CS-02" {
+		t.Fatalf("group name was not normalized: %+v", group)
+	}
+	duplicateGroup := f.request(http.MethodPost, "/admin/groups", `{"name":"cs-02"}`, f.adminCookie, f.adminCSRF)
+	if duplicateGroup.Code != http.StatusConflict {
+		t.Fatalf("case-insensitive duplicate group must conflict, got %d", duplicateGroup.Code)
+	}
+
+	publicGroups := f.request(http.MethodGet, "/groups", "", "", "")
+	if publicGroups.Code != http.StatusOK {
+		t.Fatalf("public group list should be available without authentication, got %d", publicGroups.Code)
+	}
+	groupOptions := readData[[]administration.GroupOption](t, publicGroups)
+	if len(groupOptions) != 2 || groupOptions[1].Name != "CS-02" {
+		t.Fatalf("unexpected public group options: %+v", groupOptions)
+	}
+
+	createdOrganization := f.request(http.MethodPost, "/admin/organizations", `{"name":"College Union"}`, f.adminCookie, f.adminCSRF)
+	if createdOrganization.Code != http.StatusCreated {
+		t.Fatalf("create organization: expected 201, got %d: %s", createdOrganization.Code, createdOrganization.Body.String())
+	}
+	organization := readData[administration.Organization](t, createdOrganization)
+	duplicateOrganization := f.request(http.MethodPost, "/admin/organizations", `{"name":"college union"}`, f.adminCookie, f.adminCSRF)
+	if duplicateOrganization.Code != http.StatusConflict {
+		t.Fatalf("case-insensitive duplicate organization must conflict, got %d", duplicateOrganization.Code)
+	}
+
+	assignedOrganizer := f.request(http.MethodPut, "/admin/organizers/"+f.organizerID+"/organization",
+		`{"organizationId":"`+organization.ID+`"}`, f.adminCookie, f.adminCSRF)
+	if assignedOrganizer.Code != http.StatusOK {
+		t.Fatalf("assign organizer to organization: %d %s", assignedOrganizer.Code, assignedOrganizer.Body.String())
+	}
+	organizer := readData[administration.Organizer](t, assignedOrganizer)
+	if organizer.OrganizationID == nil || *organizer.OrganizationID != organization.ID || organizer.OrganizationName == nil || *organizer.OrganizationName != organization.Name {
+		t.Fatalf("organizer was not assigned to the selected organization: %+v", organizer)
+	}
+	organizationList := readData[[]administration.Organization](t, f.request(http.MethodGet, "/admin/organizations", "", f.adminCookie, ""))
+	if len(organizationList) != 1 || organizationList[0].OrganizerCount != 1 {
+		t.Fatalf("organization list must include assigned organizer count: %+v", organizationList)
+	}
+
+	assignedCurator := f.request(http.MethodPut, "/admin/groups/"+group.ID+"/curator",
+		`{"curatorId":"`+f.curatorID+`"}`, f.adminCookie, f.adminCSRF)
+	if assignedCurator.Code != http.StatusOK {
+		t.Fatalf("assign curator: %d %s", assignedCurator.Code, assignedCurator.Body.String())
+	}
+	assignedGroup := readData[administration.StudentGroup](t, assignedCurator)
+	if assignedGroup.Curator == nil || assignedGroup.Curator.ID != f.curatorID {
+		t.Fatalf("group curator assignment is missing: %+v", assignedGroup)
+	}
+	curators := readData[[]administration.Curator](t, f.request(http.MethodGet, "/admin/curators", "", f.adminCookie, ""))
+	if len(curators) != 1 || curators[0].AssignedGroupCount != 1 {
+		t.Fatalf("curator list must show assigned group counts: %+v", curators)
+	}
+
+	studentAsCurator := f.request(http.MethodPut, "/admin/groups/"+group.ID+"/curator",
+		`{"curatorId":"`+f.studentID+`"}`, f.adminCookie, f.adminCSRF)
+	if studentAsCurator.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("non-curator account must not be assigned as curator, got %d", studentAsCurator.Code)
+	}
+
+	renamedGroup := f.request(http.MethodPatch, "/admin/groups/"+group.ID, `{"name":"CS-22"}`, f.adminCookie, f.adminCSRF)
+	if renamedGroup.Code != http.StatusOK {
+		t.Fatalf("rename group: %d %s", renamedGroup.Code, renamedGroup.Body.String())
+	}
+	renamed := readData[administration.StudentGroup](t, renamedGroup)
+	if renamed.Name != "CS-22" || renamed.Curator == nil || renamed.Curator.ID != f.curatorID {
+		t.Fatalf("renaming group must preserve curator assignment and return current statistics: %+v", renamed)
+	}
+	var studentGroupLabel string
+	if err := f.pool.QueryRow(context.Background(), "SELECT student_group FROM users WHERE id=$1", f.studentID).Scan(&studentGroupLabel); err != nil {
+		t.Fatal(err)
+	}
+	if studentGroupLabel != "CS-22" {
+		t.Fatalf("renaming group must synchronize existing student labels, got %q", studentGroupLabel)
+	}
+
+	renamedOrganization := f.request(http.MethodPatch, "/admin/organizations/"+organization.ID, `{"name":"College Organization"}`, f.adminCookie, f.adminCSRF)
+	if renamedOrganization.Code != http.StatusOK {
+		t.Fatalf("rename organization: %d %s", renamedOrganization.Code, renamedOrganization.Body.String())
+	}
+	renamedOrg := readData[administration.Organization](t, renamedOrganization)
+	if renamedOrg.Name != "College Organization" || renamedOrg.OrganizerCount != 1 {
+		t.Fatalf("organization rename must preserve assigned organizer count: %+v", renamedOrg)
+	}
+
+	removedCurator := f.request(http.MethodDelete, "/admin/groups/"+group.ID+"/curator", "", f.adminCookie, f.adminCSRF)
+	if removedCurator.Code != http.StatusNoContent {
+		t.Fatalf("remove curator: expected 204, got %d: %s", removedCurator.Code, removedCurator.Body.String())
+	}
+	groupList := readData[[]administration.StudentGroup](t, f.request(http.MethodGet, "/admin/groups", "", f.adminCookie, ""))
+	var found bool
+	for _, item := range groupList {
+		if item.ID == group.ID {
+			found = true
+			if item.Curator != nil {
+				t.Fatalf("curator assignment was not removed: %+v", item.Curator)
+			}
+			if item.StudentCount != 1 {
+				t.Fatalf("group student count must use its FK relation: %+v", item)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("renamed group disappeared from admin list")
+	}
+	curators = readData[[]administration.Curator](t, f.request(http.MethodGet, "/admin/curators", "", f.adminCookie, ""))
+	if len(curators) != 1 || curators[0].AssignedGroupCount != 0 {
+		t.Fatalf("curator assignment count was not updated after removal: %+v", curators)
+	}
+}
+
+func TestPublicRegistrationRequiresAdminManagedStudentGroup(t *testing.T) {
+	f := newTestFixture(t)
+	adminService := auth.NewPostgresRepository(f.pool)
+	if adminService == nil {
+		t.Fatal("auth repository was not initialized")
+	}
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/auth/register",
+		bytes.NewBufferString(`{"fullName":"New Student","group":"UNLISTED-99","email":"new-student@example.test","password":"long-enough-password"}`))
+	request.Header.Set("Origin", testOrigin)
+	request.Header.Set("Content-Type", "application/json")
+	recorder := httptest.NewRecorder()
+	f.router.ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusUnprocessableEntity || !strings.Contains(recorder.Body.String(), "invalid_group") {
+		t.Fatalf("public signup must reject an unlisted group, got %d: %s", recorder.Code, recorder.Body.String())
+	}
+	_ = errors.New // keep imports explicit while this test remains isolated from service internals
+}

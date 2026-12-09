@@ -200,6 +200,8 @@ func (h *Handler) writeServiceError(w http.ResponseWriter, r *http.Request, err 
 		writeAuthError(w, r, http.StatusUnprocessableEntity, "validation_error", "Request validation failed.", map[string]any{"fields": validation.Fields})
 	case errors.Is(err, ErrEmailAlreadyExists):
 		writeAuthError(w, r, http.StatusConflict, "email_already_exists", "An account with this email already exists.", nil)
+	case errors.Is(err, ErrStudentGroupNotFound):
+		writeAuthError(w, r, http.StatusUnprocessableEntity, "invalid_group", "Select an existing student group.", map[string]any{"fields": map[string]string{"group": "Select a group from the available list."}})
 	case errors.Is(err, ErrInvalidCredentials):
 		writeAuthError(w, r, http.StatusUnauthorized, "invalid_credentials", "Email or password is incorrect.", nil)
 	default:
