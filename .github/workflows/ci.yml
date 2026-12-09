@@ -42,9 +42,9 @@ jobs:
           go-version-file: backend/go.mod
           cache-dependency-path: backend/go.sum
 
-      - name: Download Go modules
+      - name: Resolve Go modules and checksums
         working-directory: backend
-        run: go mod download
+        run: go mod tidy
 
       - name: Run backend tests with race detector and coverage
         working-directory: backend
@@ -58,12 +58,15 @@ jobs:
         working-directory: backend
         run: go tool cover -func=coverage.out
 
-      - name: Upload backend coverage
+      - name: Upload backend coverage and module metadata
         if: always() && hashFiles('backend/coverage.out') != ''
         uses: actions/upload-artifact@v4
         with:
-          name: backend-coverage
-          path: backend/coverage.out
+          name: backend-test-artifacts
+          path: |
+            backend/coverage.out
+            backend/go.mod
+            backend/go.sum
           if-no-files-found: warn
 
   frontend:

@@ -61,8 +61,9 @@ describe('apiRequest edge cases', () => {
       ),
     );
 
-    await expect(apiRequest('/events')).rejects.toBeInstanceOf(ApiError);
-    await expect(apiRequest('/events')).rejects.toMatchObject({
+    const request = apiRequest('/events');
+    await expect(request).rejects.toBeInstanceOf(ApiError);
+    await expect(request).rejects.toMatchObject({
       status: 200,
       code: 'invalid_response',
     });
