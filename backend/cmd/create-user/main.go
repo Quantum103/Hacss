@@ -27,8 +27,8 @@ func run() error {
 		return fmt.Errorf("CAMPUS_CREATE_USER_PASSWORD must be supplied through a protected environment")
 	}
 	_ = os.Unsetenv("CAMPUS_CREATE_USER_PASSWORD")
-	if role != auth.RoleOrganizer && role != auth.RoleAdmin {
-		return fmt.Errorf("CAMPUS_CREATE_USER_ROLE must be organizer or admin")
+	if role != auth.RoleOrganizer && role != auth.RoleCurator && role != auth.RoleAdmin {
+		return fmt.Errorf("CAMPUS_CREATE_USER_ROLE must be organizer, curator, or admin")
 	}
 	if email == "" || fullName == "" {
 		return fmt.Errorf("CAMPUS_CREATE_USER_EMAIL and CAMPUS_CREATE_USER_FULL_NAME are required")

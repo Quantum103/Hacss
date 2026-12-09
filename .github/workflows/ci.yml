@@ -4,6 +4,9 @@ on:
   push:
     branches:
       - main
+      - feature/p02-role-foundation
+      - feature/p03-admin-management
+      - feature/p04-organizer-invites
   pull_request:
     branches:
       - main
@@ -51,7 +54,15 @@ jobs:
         run: go vet ./...
       - name: Verify Go formatting
         working-directory: backend
-        run: test -z "$(gofmt -l $(find . -type f -name '*.go'))"
+        run: |
+          unformatted="$(gofmt -l $(find . -type f -name '*.go'))"
+          if [ -n "$unformatted" ]; then
+            printf 'Go files require gofmt:\\n%s\\n' "$unformatted"
+            while IFS= read -r file; do
+              gofmt -d "$file"
+            done <<< "$unformatted"
+            exit 1
+          fi
       - name: Print backend coverage
         working-directory: backend
         run: go tool cover -func=coverage.out

@@ -1,9 +1,11 @@
 import { createBrowserRouter } from 'react-router';
 import { PublicLayout } from '@/app/layouts/public-layout';
+import { WorkspacePlaceholder } from '@/app/layouts/workspace-placeholder';
 import { ProtectedRoute, GuestOnlyRoute } from '@/app/protected-route';
 import { AdminPage } from '@/features/admin/pages/admin-page';
 import { LoginPage } from '@/features/auth/pages/login-page';
 import { RegisterPage } from '@/features/auth/pages/register-page';
+import { OrganizerInviteRegisterPage } from '@/features/auth/pages/organizer-invite-register-page';
 import { EventDetailPage } from '@/features/events/pages/event-detail-page';
 import { HomePage } from '@/features/events/pages/home-page';
 import { OrganizerPage } from '@/features/organizer/pages/organizer-page';
@@ -30,6 +32,7 @@ export const router = createBrowserRouter([
         children: [
           { path: 'login', element: <LoginPage /> },
           { path: 'register', element: <RegisterPage /> },
+          { path: 'organizer/register', element: <OrganizerInviteRegisterPage /> },
         ],
       },
       {
@@ -39,6 +42,19 @@ export const router = createBrowserRouter([
       {
         element: <ProtectedRoute role="organizer" />,
         children: [{ path: 'organizer', element: <OrganizerPage /> }],
+      },
+      {
+        element: <ProtectedRoute role="curator" />,
+        children: [{
+          path: 'curator',
+          element: (
+            <WorkspacePlaceholder
+              eyebrow="Куратор"
+              title="Статистика учебных групп"
+              description="Здесь будет доступна статистика только назначенных администратором учебных групп."
+            />
+          ),
+        }],
       },
       {
         element: <ProtectedRoute role="admin" />,

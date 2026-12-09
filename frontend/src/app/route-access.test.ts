@@ -5,6 +5,7 @@ describe('role landing pages', () => {
   it.each([
     ['student', '/student'],
     ['organizer', '/organizer'],
+    ['curator', '/curator'],
     ['admin', '/admin'],
   ] as const)('maps %s to %s', (role, path) => {
     expect(getRoleHomePath(role)).toBe(path);

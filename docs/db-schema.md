@@ -19,17 +19,22 @@
 ## 2. Связи
 
 ```text
+organizations 1 ─ N users                (organization_id)
+organizations 1 ─ N organizer_invites
+student_groups 1 ─ N users               (student_group_id)
 users 1 ───── N sessions
-users 1 ───── N events                 (organizer_id)
-users 1 ───── N registrations          (student_id)
+users 1 ───── N events                   (organizer_id)
+users 1 ───── N registrations            (student_id)
+users 1 ───── N curator_group_assignments (curator_id)
+student_groups 1 ─ N curator_group_assignments
 events 1 ──── N registrations
 events 1 ──── N moderation_logs
-users 1 ───── N moderation_logs         (actor_user_id)
+users 1 ───── N moderation_logs           (actor_user_id)
 ```
 
 ## 3. Фиксированные значения
 
-- User roles: `student`, `organizer`, `admin`.
+- User roles: `student`, `organizer`, `curator`, `admin`.
 - Event statuses: `draft`, `pending`, `approved`, `rejected`.
 - Event categories: `educational`, `sports`, `cultural`, `career`.
 - Registration statuses: `active`, `cancelled`.
@@ -44,12 +49,14 @@ users 1 ───── N moderation_logs         (actor_user_id)
 | email | varchar(254) | Нет | lowercase/trim, UNIQUE |
 | password_hash | text | Нет | Argon2id PHC hash |
 | full_name | varchar(120) | Нет | Непустое отображаемое имя |
-| student_group | varchar(64) | Да | Для новых student обязательно; organizer/admin могут иметь NULL |
-| role | varchar(16) | Нет | Default student |
+| student_group | varchar(64) | Да | Отображаемое имя; для новых student обязательно |
+| student_group_id | uuid | Да | FK student_groups.id; nullable для legacy rows |
+| organization_id | uuid | Да | FK organizations.id; назначается организаторам |
+| role | varchar(16) | Нет | student/organizer/curator/admin; default student |
 | created_at | timestamptz | Нет | default now() |
 | updated_at | timestamptz | Нет | default now() |
 
-Ограничения: PK(id); UNIQUE(email); email = lower(btrim(email)); full_name длиной 1–120 символов; role входит в фиксированный набор; student_group, если задана, имеет длину 1–64 символа после trim. Новые student обязаны иметь student_group; organizer/admin могут иметь NULL. Миграция 000002 добавляет правило student_group для новых и изменяемых строк через CHECK NOT VALID, чтобы сохранить legacy student rows без выдумывания группы. Публичная регистрация игнорирует любые поля role и всегда создаёт student, а поле API group записывает в student_group. organizer/admin создаются только серверной CLI-процедурой; секреты не хранятся в исходниках.
+Ограничения: PK(id); UNIQUE(email); email = lower(btrim(email)); full_name длиной 1–120 символов; role входит в фиксированный набор; student_group, если задана, имеет длину 1–64 символа после trim. Новые student обязаны передавать существующее или допустимое имя группы; миграция 000002 сохраняет legacy student rows без группы. Миграция 000003 создаёт реестр student_groups, переносит в него известные значения и заполняет student_group_id. Публичная регистрация игнорирует любые поля role и всегда создаёт student. organization_id и student_group_id остаются nullable для совместимости с legacy-аккаунтами; новые сценарии создания и назначения ролей обязаны заполнять нужные связи. Публичная регистрация принимает только существующую запись student_groups и не создаёт новые группы. organizer/admin/curator создаются только доверенной серверной процедурой или административным workflow; секреты не хранятся в исходниках.
 
 Индексы: UNIQUE(email) уже создаёт необходимый индекс. Дополнительный role index не нужен до появления подтверждённого query pattern.
 
@@ -156,7 +163,7 @@ CREATE TABLE users (
     CONSTRAINT users_full_name_length CHECK (char_length(full_name) BETWEEN 1 AND 120),
     CONSTRAINT users_student_group_length CHECK (student_group IS NULL OR char_length(btrim(student_group)) BETWEEN 1 AND 64),
     CONSTRAINT users_student_group_required CHECK (role <> 'student' OR student_group IS NOT NULL),
-    CONSTRAINT users_role_allowed CHECK (role IN ('student', 'organizer', 'admin'))
+    CONSTRAINT users_role_allowed CHECK (role IN ('student', 'organizer', 'curator', 'admin'))
 );
 
 CREATE TABLE sessions (
@@ -303,3 +310,32 @@ CREATE INDEX moderation_logs_event_created_at_idx
 3. Повторная регистрация создаёт новую active строку; cancelled попытки сохраняются как история без дополнительной таблицы.
 4. moderation_logs фиксирует переход статуса, не каждое текстовое редактирование мероприятия.
 5. Не добавлять дополнительные индексы без подтверждённых query patterns и проверки планов запросов.
+
+
+## 13. Ролевая и организационная основа (миграция 000003)
+
+Миграция `000003_add_role_foundation` расширяет модель ролей и добавляет организационные сущности:
+
+- `organizations` — организации, к которым привязываются организаторы.
+- `student_groups` — единый реестр учебных групп; регистр существующих значений `users.student_group` переносится без переименования.
+- `users.organization_id` — nullable FK для совместимости с уже существующими организаторами; новые аккаунты, созданные по приглашению, должны получать организацию из приглашения.
+- `users.student_group_id` — ссылка на запись реестра групп; существующие распознанные группы backfill-ятся автоматически.
+- `curator_group_assignments` — назначение куратора на учебные группы. Один group имеет одного основного куратора, куратор может обслуживать несколько групп. Проверка ролей curator/admin выполняется в сервисном слое.
+- `organizer_invites` — приглашения с хешем случайного токена, сроком действия, статусами использования и отзыва. Сами bearer-токены в БД не сохраняются.
+
+Существующие пользователи и мероприятия не удаляются. Legacy student без указанной группы остаются без `student_group_id`, а legacy organizer могут временно оставаться без `organization_id` до назначения администратором. Публичная регистрация продолжает всегда создавать student, но принимает только существующую группу из административного реестра; сервер сам сохраняет каноническое имя и FK, не позволяя клиенту создавать новые группы.
+
+
+## 15. Приглашения организаторов — P.04
+
+`organizer_invites` is the authoritative one-time invitation ledger. The API never returns `token_hash`. On creation the server generates 32 cryptographically random bytes, encodes the token as unpadded base64url and stores only SHA-256(token) in `token_hash`. The un-hashed token is returned once in the create response and is never recoverable from the database or list endpoint.
+
+Invitation lifecycle:
+- `active`: `used_at IS NULL`, `revoked_at IS NULL`, `expires_at > now()`.
+- `used`: `used_at` and `accepted_by_user_id` are both set by one transaction.
+- `revoked`: `revoked_at` is set by an administrator before use.
+- `expired`: expiration passed before use or revocation.
+
+Acceptance locks the invite row with `SELECT ... FOR UPDATE`, verifies it is still active, creates the organizer with `organization_id` copied from the invite, marks the invite used and inserts the authenticated session in one PostgreSQL transaction. A repeated or concurrent redemption cannot create a second account. A failed account insert rolls back and does not consume the invitation. The same token cannot be viewed in admin list responses.
+
+Default lifetime is 168 hours (7 days); administrator may choose 1–720 hours. The invite is revocable until used or expired.

@@ -12,6 +12,7 @@ import {
 } from '@/features/admin/api';
 import { formatEventDate, formatEventRange } from '@/features/events/date-utils';
 import { ParticipantsDialog } from '@/features/registrations/components/participants-dialog';
+import { OrganizerInvitesPanel } from '@/features/admin/components/organizer-invites-panel';
 import { Badge } from '@/shared/ui/badge';
 import { Button } from '@/shared/ui/button';
 import { Card, CardContent } from '@/shared/ui/card';
@@ -33,7 +34,7 @@ const statusLabels: Record<EventStatus, string> = {
   rejected: 'Отклонено',
 };
 
-const roleLabels = { student: 'Студент', organizer: 'Организатор', admin: 'Администратор' } as const;
+const roleLabels = { student: 'Студент', organizer: 'Организатор', curator: 'Куратор', admin: 'Администратор' } as const;
 
 function errorMessage(error: unknown): string {
   if (error instanceof ApiError) {
@@ -190,6 +191,8 @@ export function AdminPage() {
           </div>
           <div className="flex items-center gap-2 text-xs text-muted-foreground"><Clock3 className="size-4 text-primary" aria-hidden="true" /> Очередь модерации</div>
         </div>
+
+        <OrganizerInvitesPanel />
 
         {notice && <p className="mt-5 rounded-xl border border-primary/20 bg-primary/5 px-4 py-3 text-sm" role="status">{notice}</p>}
         <div className="mt-7 grid gap-5 lg:grid-cols-[minmax(0,0.95fr)_minmax(0,1.05fr)]">

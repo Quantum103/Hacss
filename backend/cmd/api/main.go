@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"syscall"
 
+	"github.com/Quantum103/Hacss/backend/internal/administration"
 	"github.com/Quantum103/Hacss/backend/internal/auth"
 	"github.com/Quantum103/Hacss/backend/internal/config"
 	"github.com/Quantum103/Hacss/backend/internal/database"
@@ -91,15 +92,29 @@ func run() error {
 		return fmt.Errorf("initialize registrations handler: %w", err)
 	}
 
+	administrationRepository, err := administration.NewPostgresRepository(pool.Raw())
+	if err != nil {
+		return fmt.Errorf("initialize administration repository: %w", err)
+	}
+	administrationService, err := administration.NewService(administrationRepository)
+	if err != nil {
+		return fmt.Errorf("initialize administration service: %w", err)
+	}
+	administrationHandler, err := administration.NewHandler(administrationService)
+	if err != nil {
+		return fmt.Errorf("initialize administration handler: %w", err)
+	}
+
 	address := net.JoinHostPort(cfg.HTTP.Host, strconv.Itoa(cfg.HTTP.Port))
 	server := &http.Server{
 		Addr: address,
 		Handler: httpserver.NewRouter(logger, pool, cfg.Database.ConnectTimeout, httpserver.RouterOptions{
-			AllowedOrigins:       cfg.Security.AllowedOrigins,
-			AuthHandler:          authHandler,
-			EventsHandler:        eventHandler,
-			ModerationHandler:    moderationHandler,
-			RegistrationsHandler: registrationHandler,
+			AllowedOrigins:        cfg.Security.AllowedOrigins,
+			AuthHandler:           authHandler,
+			EventsHandler:         eventHandler,
+			ModerationHandler:     moderationHandler,
+			RegistrationsHandler:  registrationHandler,
+			AdministrationHandler: administrationHandler,
 		}),
 		ReadHeaderTimeout: cfg.HTTP.ReadTimeout,
 		ReadTimeout:       cfg.HTTP.ReadTimeout,

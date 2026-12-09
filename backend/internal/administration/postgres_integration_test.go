@@ -1,0 +1,600 @@
+package administration_test
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Quantum103/Hacss/backend/internal/administration"
+	"github.com/Quantum103/Hacss/backend/internal/auth"
+	"github.com/Quantum103/Hacss/backend/internal/config"
+	"github.com/Quantum103/Hacss/backend/internal/httpserver"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+const testOrigin = "https://campus.example.test"
+
+type testPinger struct{ pool *pgxpool.Pool }
+
+func (p testPinger) Ping(ctx context.Context) error { return p.pool.Ping(ctx) }
+
+type testFixture struct {
+	pool            *pgxpool.Pool
+	router          http.Handler
+	adminCookie     string
+	adminCSRF       string
+	studentCookie   string
+	organizerCookie string
+	curatorCookie   string
+	studentID       string
+	organizerID     string
+	curatorID       string
+}
+
+func newTestFixture(t *testing.T) *testFixture {
+	t.Helper()
+	dsn := os.Getenv("CAMPUS_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("set CAMPUS_TEST_DATABASE_URL to run administration PostgreSQL integration tests")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+
+	adminConfig, err := pgxpool.ParseConfig(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	adminPool, err := pgxpool.NewWithConfig(ctx, adminConfig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	random := make([]byte, 8)
+	if _, err := rand.Read(random); err != nil {
+		adminPool.Close()
+		t.Fatal(err)
+	}
+	schema := "campus_administration_test_" + hex.EncodeToString(random)
+	if _, err := adminPool.Exec(ctx, "CREATE SCHEMA "+schema); err != nil {
+		adminPool.Close()
+		t.Fatal(err)
+	}
+	testConfig, err := pgxpool.ParseConfig(dsn)
+	if err != nil {
+		_, _ = adminPool.Exec(context.Background(), "DROP SCHEMA "+schema+" CASCADE")
+		adminPool.Close()
+		t.Fatal(err)
+	}
+	testConfig.ConnConfig.RuntimeParams["search_path"] = schema
+	pool, err := pgxpool.NewWithConfig(ctx, testConfig)
+	if err != nil {
+		_, _ = adminPool.Exec(context.Background(), "DROP SCHEMA "+schema+" CASCADE")
+		adminPool.Close()
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		pool.Close()
+		_, _ = adminPool.Exec(context.Background(), "DROP SCHEMA "+schema+" CASCADE")
+		adminPool.Close()
+	})
+
+	for _, name := range []string{
+		"000001_initial_schema.up.sql",
+		"000002_add_student_group.up.sql",
+		"000003_add_role_foundation.up.sql",
+	} {
+		raw, err := os.ReadFile(filepath.Join("..", "..", "migrations", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, statement := range strings.Split(string(raw), ";") {
+			statement = strings.TrimSpace(statement)
+			if statement == "" {
+				continue
+			}
+			if _, err := pool.Exec(ctx, statement); err != nil {
+				t.Fatalf("apply migration %s: %v", name, err)
+			}
+		}
+	}
+
+	var groupID string
+	if err := pool.QueryRow(ctx, "INSERT INTO student_groups (name) VALUES ('CS-01') RETURNING id::text").Scan(&groupID); err != nil {
+		t.Fatal(err)
+	}
+	insertUser := func(name, email, role string, studentGroup *string) string {
+		t.Helper()
+		var id string
+		var group any
+		var groupIDValue any
+		if studentGroup != nil {
+			group = *studentGroup
+			groupIDValue = groupID
+		}
+		err := pool.QueryRow(ctx,
+			"INSERT INTO users (full_name,student_group,student_group_id,email,password_hash,role) "+
+				"VALUES ($1,$2,$3,$4,'integration-test-hash',$5) RETURNING id::text",
+			name, group, groupIDValue, email, role,
+		).Scan(&id)
+		if err != nil {
+			t.Fatalf("insert %s user: %v", role, err)
+		}
+		return id
+	}
+	studentGroup := "CS-01"
+	fixture := &testFixture{pool: pool}
+	fixture.studentID = insertUser("Student", "student@example.test", "student", &studentGroup)
+	fixture.organizerID = insertUser("Organizer", "organizer@example.test", "organizer", nil)
+	fixture.curatorID = insertUser("Curator", "curator@example.test", "curator", nil)
+	adminID := insertUser("Administrator", "admin@example.test", "admin", nil)
+
+	authService, err := auth.NewService(auth.NewPostgresRepository(pool), auth.Argon2idHasher{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	authHandler := auth.NewHandler(authService, config.SecurityConfig{
+		AllowedOrigins:    []string{testOrigin},
+		SessionCookieName: "campus_session",
+	})
+	administrationRepository, err := administration.NewPostgresRepository(pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	administrationService, err := administration.NewService(administrationRepository)
+	if err != nil {
+		t.Fatal(err)
+	}
+	administrationHandler, err := administration.NewHandler(administrationService)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixture.router = httpserver.NewRouter(
+		slog.New(slog.NewTextHandler(io.Discard, nil)),
+		testPinger{pool: pool},
+		time.Second,
+		httpserver.RouterOptions{
+			AllowedOrigins:        []string{testOrigin},
+			AuthHandler:           authHandler,
+			AdministrationHandler: administrationHandler,
+		},
+	)
+	fixture.adminCookie, fixture.adminCSRF = createSession(t, pool, adminID)
+	fixture.studentCookie, _ = createSession(t, pool, fixture.studentID)
+	fixture.organizerCookie, _ = createSession(t, pool, fixture.organizerID)
+	fixture.curatorCookie, _ = createSession(t, pool, fixture.curatorID)
+	return fixture
+}
+
+func createSession(t *testing.T, pool *pgxpool.Pool, userID string) (string, string) {
+	t.Helper()
+	tokenBytes := make([]byte, 32)
+	csrfBytes := make([]byte, 32)
+	if _, err := rand.Read(tokenBytes); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rand.Read(csrfBytes); err != nil {
+		t.Fatal(err)
+	}
+	token := base64.RawURLEncoding.EncodeToString(tokenBytes)
+	csrf := base64.RawURLEncoding.EncodeToString(csrfBytes)
+	tokenHash := sha256.Sum256([]byte(token))
+	csrfHash := sha256.Sum256([]byte(csrf))
+	_, err := pool.Exec(context.Background(),
+		"INSERT INTO sessions (user_id,token_hash,csrf_token_hash,expires_at) VALUES ($1,$2,$3,clock_timestamp()+interval '1 hour')",
+		userID, tokenHash[:], csrfHash[:],
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return token, csrf
+}
+
+func (f *testFixture) request(method, path, body, cookie, csrf string) *httptest.ResponseRecorder {
+	var reader io.Reader
+	if body != "" {
+		reader = bytes.NewBufferString(body)
+	}
+	req := httptest.NewRequest(method, "/api/v1"+path, reader)
+	if body != "" {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	req.Header.Set("Origin", testOrigin)
+	if cookie != "" {
+		req.AddCookie(&http.Cookie{Name: "campus_session", Value: cookie})
+	}
+	if csrf != "" {
+		req.Header.Set("X-CSRF-Token", csrf)
+	}
+	recorder := httptest.NewRecorder()
+	f.router.ServeHTTP(recorder, req)
+	return recorder
+}
+
+func readData[T any](t *testing.T, recorder *httptest.ResponseRecorder) T {
+	t.Helper()
+	var response struct {
+		Data T `json:"data"`
+	}
+	if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
+		t.Fatalf("decode response: %v; body=%s", err, recorder.Body.String())
+	}
+	return response.Data
+}
+
+func TestAdminOrganizationGroupAndCuratorManagement(t *testing.T) {
+	f := newTestFixture(t)
+
+	if got := f.request(http.MethodGet, "/admin/groups", "", "", ""); got.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated admin request: expected 401, got %d", got.Code)
+	}
+	for _, cookie := range []string{f.studentCookie, f.organizerCookie, f.curatorCookie} {
+		if got := f.request(http.MethodGet, "/admin/groups", "", cookie, ""); got.Code != http.StatusForbidden {
+			t.Fatalf("non-admin account must not read admin groups, got %d", got.Code)
+		}
+	}
+	if got := f.request(http.MethodPost, "/admin/groups", `{"name":"CS-02"}`, f.adminCookie, "invalid-csrf"); got.Code != http.StatusForbidden {
+		t.Fatalf("admin write without valid CSRF must be rejected, got %d", got.Code)
+	}
+
+	createdGroup := f.request(http.MethodPost, "/admin/groups", `{"name":"  CS-02  "}`, f.adminCookie, f.adminCSRF)
+	if createdGroup.Code != http.StatusCreated {
+		t.Fatalf("create group: expected 201, got %d: %s", createdGroup.Code, createdGroup.Body.String())
+	}
+	group := readData[administration.StudentGroup](t, createdGroup)
+	if group.Name != "CS-02" {
+		t.Fatalf("group name was not normalized: %+v", group)
+	}
+	if _, err := f.pool.Exec(context.Background(), "UPDATE users SET student_group=$2,student_group_id=$3 WHERE id=$1", f.studentID, "CS-02", group.ID); err != nil {
+		t.Fatal(err)
+	}
+	duplicateGroup := f.request(http.MethodPost, "/admin/groups", `{"name":"cs-02"}`, f.adminCookie, f.adminCSRF)
+	if duplicateGroup.Code != http.StatusConflict {
+		t.Fatalf("case-insensitive duplicate group must conflict, got %d", duplicateGroup.Code)
+	}
+
+	publicGroups := f.request(http.MethodGet, "/groups", "", "", "")
+	if publicGroups.Code != http.StatusOK {
+		t.Fatalf("public group list should be available without authentication, got %d", publicGroups.Code)
+	}
+	groupOptions := readData[[]administration.GroupOption](t, publicGroups)
+	if len(groupOptions) != 2 || groupOptions[1].Name != "CS-02" {
+		t.Fatalf("unexpected public group options: %+v", groupOptions)
+	}
+
+	createdOrganization := f.request(http.MethodPost, "/admin/organizations", `{"name":"College Union"}`, f.adminCookie, f.adminCSRF)
+	if createdOrganization.Code != http.StatusCreated {
+		t.Fatalf("create organization: expected 201, got %d: %s", createdOrganization.Code, createdOrganization.Body.String())
+	}
+	organization := readData[administration.Organization](t, createdOrganization)
+	duplicateOrganization := f.request(http.MethodPost, "/admin/organizations", `{"name":"college union"}`, f.adminCookie, f.adminCSRF)
+	if duplicateOrganization.Code != http.StatusConflict {
+		t.Fatalf("case-insensitive duplicate organization must conflict, got %d", duplicateOrganization.Code)
+	}
+
+	assignedOrganizer := f.request(http.MethodPut, "/admin/organizers/"+f.organizerID+"/organization",
+		`{"organizationId":"`+organization.ID+`"}`, f.adminCookie, f.adminCSRF)
+	if assignedOrganizer.Code != http.StatusOK {
+		t.Fatalf("assign organizer to organization: %d %s", assignedOrganizer.Code, assignedOrganizer.Body.String())
+	}
+	organizer := readData[administration.Organizer](t, assignedOrganizer)
+	if organizer.OrganizationID == nil || *organizer.OrganizationID != organization.ID || organizer.OrganizationName == nil || *organizer.OrganizationName != organization.Name {
+		t.Fatalf("organizer was not assigned to the selected organization: %+v", organizer)
+	}
+	organizationList := readData[[]administration.Organization](t, f.request(http.MethodGet, "/admin/organizations", "", f.adminCookie, ""))
+	if len(organizationList) != 1 || organizationList[0].OrganizerCount != 1 {
+		t.Fatalf("organization list must include assigned organizer count: %+v", organizationList)
+	}
+
+	assignedCurator := f.request(http.MethodPut, "/admin/groups/"+group.ID+"/curator",
+		`{"curatorId":"`+f.curatorID+`"}`, f.adminCookie, f.adminCSRF)
+	if assignedCurator.Code != http.StatusOK {
+		t.Fatalf("assign curator: %d %s", assignedCurator.Code, assignedCurator.Body.String())
+	}
+	assignedGroup := readData[administration.StudentGroup](t, assignedCurator)
+	if assignedGroup.Curator == nil || assignedGroup.Curator.ID != f.curatorID {
+		t.Fatalf("group curator assignment is missing: %+v", assignedGroup)
+	}
+	curators := readData[[]administration.Curator](t, f.request(http.MethodGet, "/admin/curators", "", f.adminCookie, ""))
+	if len(curators) != 1 || curators[0].AssignedGroupCount != 1 {
+		t.Fatalf("curator list must show assigned group counts: %+v", curators)
+	}
+
+	studentAsCurator := f.request(http.MethodPut, "/admin/groups/"+group.ID+"/curator",
+		`{"curatorId":"`+f.studentID+`"}`, f.adminCookie, f.adminCSRF)
+	if studentAsCurator.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("non-curator account must not be assigned as curator, got %d", studentAsCurator.Code)
+	}
+
+	renamedGroup := f.request(http.MethodPatch, "/admin/groups/"+group.ID, `{"name":"CS-22"}`, f.adminCookie, f.adminCSRF)
+	if renamedGroup.Code != http.StatusOK {
+		t.Fatalf("rename group: %d %s", renamedGroup.Code, renamedGroup.Body.String())
+	}
+	renamed := readData[administration.StudentGroup](t, renamedGroup)
+	if renamed.Name != "CS-22" || renamed.Curator == nil || renamed.Curator.ID != f.curatorID {
+		t.Fatalf("renaming group must preserve curator assignment and return current statistics: %+v", renamed)
+	}
+	var studentGroupLabel string
+	if err := f.pool.QueryRow(context.Background(), "SELECT student_group FROM users WHERE id=$1", f.studentID).Scan(&studentGroupLabel); err != nil {
+		t.Fatal(err)
+	}
+	if studentGroupLabel != "CS-22" {
+		t.Fatalf("renaming group must synchronize existing student labels, got %q", studentGroupLabel)
+	}
+
+	renamedOrganization := f.request(http.MethodPatch, "/admin/organizations/"+organization.ID, `{"name":"College Organization"}`, f.adminCookie, f.adminCSRF)
+	if renamedOrganization.Code != http.StatusOK {
+		t.Fatalf("rename organization: %d %s", renamedOrganization.Code, renamedOrganization.Body.String())
+	}
+	renamedOrg := readData[administration.Organization](t, renamedOrganization)
+	if renamedOrg.Name != "College Organization" || renamedOrg.OrganizerCount != 1 {
+		t.Fatalf("organization rename must preserve assigned organizer count: %+v", renamedOrg)
+	}
+
+	removedCurator := f.request(http.MethodDelete, "/admin/groups/"+group.ID+"/curator", "", f.adminCookie, f.adminCSRF)
+	if removedCurator.Code != http.StatusNoContent {
+		t.Fatalf("remove curator: expected 204, got %d: %s", removedCurator.Code, removedCurator.Body.String())
+	}
+	groupList := readData[[]administration.StudentGroup](t, f.request(http.MethodGet, "/admin/groups", "", f.adminCookie, ""))
+	var found bool
+	for _, item := range groupList {
+		if item.ID == group.ID {
+			found = true
+			if item.Curator != nil {
+				t.Fatalf("curator assignment was not removed: %+v", item.Curator)
+			}
+			if item.StudentCount != 1 {
+				t.Fatalf("group student count must use its FK relation: %+v", item)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("renamed group disappeared from admin list")
+	}
+	curators = readData[[]administration.Curator](t, f.request(http.MethodGet, "/admin/curators", "", f.adminCookie, ""))
+	if len(curators) != 1 || curators[0].AssignedGroupCount != 0 {
+		t.Fatalf("curator assignment count was not updated after removal: %+v", curators)
+	}
+}
+
+func TestPublicRegistrationRequiresAdminManagedStudentGroup(t *testing.T) {
+	f := newTestFixture(t)
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/auth/register",
+		bytes.NewBufferString(`{"fullName":"New Student","group":"UNLISTED-99","email":"new-student@example.test","password":"long-enough-password"}`))
+	request.Header.Set("Origin", testOrigin)
+	request.Header.Set("Content-Type", "application/json")
+	recorder := httptest.NewRecorder()
+	f.router.ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusUnprocessableEntity || !strings.Contains(recorder.Body.String(), "invalid_group") {
+		t.Fatalf("public signup must reject an unlisted group, got %d: %s", recorder.Code, recorder.Body.String())
+	}
+}
+
+func TestOrganizerInvitationLifecycle(t *testing.T) {
+	f := newTestFixture(t)
+
+	denied := f.request(http.MethodPost, "/admin/organizer-invites", `{"organizationId":"00000000-0000-4000-8000-000000000001"}`, f.studentCookie, "")
+	if denied.Code != http.StatusForbidden {
+		t.Fatalf("student must not create invitations, got %d", denied.Code)
+	}
+
+	organizationResponse := f.request(http.MethodPost, "/admin/organizations", `{"name":"Invitation Organization"}`, f.adminCookie, f.adminCSRF)
+	if organizationResponse.Code != http.StatusCreated {
+		t.Fatalf("create invitation organization: %d %s", organizationResponse.Code, organizationResponse.Body.String())
+	}
+	organization := readData[administration.Organization](t, organizationResponse)
+
+	createdResponse := f.request(http.MethodPost, "/admin/organizer-invites",
+		`{"organizationId":"`+organization.ID+`","expiresInHours":72}`, f.adminCookie, f.adminCSRF)
+	if createdResponse.Code != http.StatusCreated {
+		t.Fatalf("create organizer invite: %d %s", createdResponse.Code, createdResponse.Body.String())
+	}
+	created := readData[administration.CreatedOrganizerInvite](t, createdResponse)
+	if created.Token == "" || created.Invite.OrganizationID != organization.ID || created.Invite.Status != "active" {
+		t.Fatalf("unexpected created invitation: %+v", created)
+	}
+	if len(created.Token) != 43 {
+		t.Fatalf("unexpected token length %d", len(created.Token))
+	}
+
+	var storedHash []byte
+	if err := f.pool.QueryRow(context.Background(), "SELECT token_hash FROM organizer_invites WHERE id=$1", created.Invite.ID).Scan(&storedHash); err != nil {
+		t.Fatal(err)
+	}
+	expectedHash := sha256.Sum256([]byte(created.Token))
+	if !bytes.Equal(storedHash, expectedHash[:]) || bytes.Equal(storedHash, []byte(created.Token)) {
+		t.Fatal("database must store only SHA-256 token hash")
+	}
+
+	listResponse := f.request(http.MethodGet, "/admin/organizer-invites", "", f.adminCookie, "")
+	if listResponse.Code != http.StatusOK {
+		t.Fatalf("list organizer invites: %d %s", listResponse.Code, listResponse.Body.String())
+	}
+	if strings.Contains(listResponse.Body.String(), created.Token) {
+		t.Fatal("invitation listing must never expose the raw token")
+	}
+	listed := readData[[]administration.OrganizerInvite](t, listResponse)
+	if len(listed) != 1 || listed[0].Status != "active" {
+		t.Fatalf("unexpected invitation listing: %+v", listed)
+	}
+
+	inspectBody := `{"inviteToken":"` + created.Token + `"}`
+	previewResponse := f.request(http.MethodPost, "/auth/organizer-invites/inspect", inspectBody, "", "")
+	if previewResponse.Code != http.StatusOK {
+		t.Fatalf("inspect organizer invite: %d %s", previewResponse.Code, previewResponse.Body.String())
+	}
+	preview := readData[auth.OrganizerInvitePreview](t, previewResponse)
+	if preview.OrganizationID != organization.ID || preview.OrganizationName != organization.Name {
+		t.Fatalf("invite preview returned wrong organization: %+v", preview)
+	}
+
+	acceptBody := `{"inviteToken":"` + created.Token + `","fullName":"New Organizer","email":"new-organizer@example.test","password":"long-enough-password"}`
+	acceptedResponse := f.request(http.MethodPost, "/auth/organizer-invites/accept", acceptBody, "", "")
+	if acceptedResponse.Code != http.StatusCreated {
+		t.Fatalf("accept organizer invite: %d %s", acceptedResponse.Code, acceptedResponse.Body.String())
+	}
+	var accepted struct {
+		User auth.User `json:"user"`
+	}
+	accepted = readData[struct {
+		User auth.User `json:"user"`
+	}](t, acceptedResponse)
+	if accepted.User.Role != auth.RoleOrganizer || accepted.User.OrganizationID == nil || *accepted.User.OrganizationID != organization.ID {
+		t.Fatalf("organizer role and organization must be assigned by server: %+v", accepted.User)
+	}
+	var cookieValue string
+	for _, cookie := range acceptedResponse.Result().Cookies() {
+		if cookie.Name == "campus_session" {
+			cookieValue = cookie.Value
+		}
+	}
+	if cookieValue == "" {
+		t.Fatal("successful invite acceptance must establish a session cookie")
+	}
+	meResponse := f.request(http.MethodGet, "/auth/me", "", cookieValue, "")
+	if meResponse.Code != http.StatusOK {
+		t.Fatalf("new organizer session must authenticate: %d %s", meResponse.Code, meResponse.Body.String())
+	}
+
+	replay := f.request(http.MethodPost, "/auth/organizer-invites/accept",
+		`{"inviteToken":"`+created.Token+`","fullName":"Replay Account","email":"replay@example.test","password":"long-enough-password"}`, "", "")
+	if replay.Code != http.StatusUnprocessableEntity || !strings.Contains(replay.Body.String(), "invalid_invite") {
+		t.Fatalf("used invitation must not be reusable: %d %s", replay.Code, replay.Body.String())
+	}
+	usedList := readData[[]administration.OrganizerInvite](t, f.request(http.MethodGet, "/admin/organizer-invites", "", f.adminCookie, ""))
+	if len(usedList) != 1 || usedList[0].Status != "used" || usedList[0].AcceptedByUserID == nil {
+		t.Fatalf("used invitation status/audit data missing: %+v", usedList)
+	}
+
+	revokedResponse := f.request(http.MethodPost, "/admin/organizer-invites",
+		`{"organizationId":"`+organization.ID+`","expiresInHours":24}`, f.adminCookie, f.adminCSRF)
+	if revokedResponse.Code != http.StatusCreated {
+		t.Fatalf("create revocation test invite: %d %s", revokedResponse.Code, revokedResponse.Body.String())
+	}
+	revokedInvite := readData[administration.CreatedOrganizerInvite](t, revokedResponse)
+	revokeResponse := f.request(http.MethodDelete, "/admin/organizer-invites/"+revokedInvite.Invite.ID, "", f.adminCookie, f.adminCSRF)
+	if revokeResponse.Code != http.StatusNoContent {
+		t.Fatalf("revoke organizer invite: %d %s", revokeResponse.Code, revokeResponse.Body.String())
+	}
+	revokedInspect := f.request(http.MethodPost, "/auth/organizer-invites/inspect",
+		`{"inviteToken":"`+revokedInvite.Token+`"}`, "", "")
+	if revokedInspect.Code != http.StatusUnprocessableEntity || !strings.Contains(revokedInspect.Body.String(), "invalid_invite") {
+		t.Fatalf("revoked invitation must not be inspectable: %d %s", revokedInspect.Code, revokedInspect.Body.String())
+	}
+
+	expiredResponse := f.request(http.MethodPost, "/admin/organizer-invites",
+		`{"organizationId":"`+organization.ID+`","expiresInHours":1}`, f.adminCookie, f.adminCSRF)
+	if expiredResponse.Code != http.StatusCreated {
+		t.Fatalf("create expiry test invite: %d %s", expiredResponse.Code, expiredResponse.Body.String())
+	}
+	expiredInvite := readData[administration.CreatedOrganizerInvite](t, expiredResponse)
+	if _, err := f.pool.Exec(context.Background(),
+		"UPDATE organizer_invites SET created_at=clock_timestamp()-interval '2 hours', "+
+			"expires_at=clock_timestamp()-interval '1 second' WHERE id=$1",
+		expiredInvite.Invite.ID,
+	); err != nil {
+		t.Fatal(err)
+	}
+	expiredInspect := f.request(http.MethodPost, "/auth/organizer-invites/inspect",
+		`{"inviteToken":"`+expiredInvite.Token+`"}`, "", "")
+	if expiredInspect.Code != http.StatusUnprocessableEntity || !strings.Contains(expiredInspect.Body.String(), "invalid_invite") {
+		t.Fatalf("expired invitation must not be inspectable: %d %s", expiredInspect.Code, expiredInspect.Body.String())
+	}
+
+	invalidLifetime := f.request(http.MethodPost, "/admin/organizer-invites",
+		`{"organizationId":"`+organization.ID+`","expiresInHours":721}`, f.adminCookie, f.adminCSRF)
+	if invalidLifetime.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("invitation lifetime above 30 days must be rejected, got %d", invalidLifetime.Code)
+	}
+}
+
+func TestOrganizerInvitationConcurrentAcceptanceIsSingleUse(t *testing.T) {
+	f := newTestFixture(t)
+
+	organizationResponse := f.request(http.MethodPost, "/admin/organizations",
+		`{"name":"Concurrent Invitation Organization"}`, f.adminCookie, f.adminCSRF)
+	if organizationResponse.Code != http.StatusCreated {
+		t.Fatalf("create organization: %d %s", organizationResponse.Code, organizationResponse.Body.String())
+	}
+	organization := readData[administration.Organization](t, organizationResponse)
+
+	createdResponse := f.request(http.MethodPost, "/admin/organizer-invites",
+		`{"organizationId":"`+organization.ID+`","expiresInHours":24}`, f.adminCookie, f.adminCSRF)
+	if createdResponse.Code != http.StatusCreated {
+		t.Fatalf("create organizer invite: %d %s", createdResponse.Code, createdResponse.Body.String())
+	}
+	created := readData[administration.CreatedOrganizerInvite](t, createdResponse)
+
+	start := make(chan struct{})
+	responses := make(chan *httptest.ResponseRecorder, 2)
+	emails := []string{"concurrent-one@example.test", "concurrent-two@example.test"}
+	for _, email := range emails {
+		go func(email string) {
+			<-start
+			body := `{"inviteToken":"` + created.Token + `","fullName":"Concurrent Organizer","email":"` + email + `","password":"long-enough-password"}`
+			responses <- f.request(http.MethodPost, "/auth/organizer-invites/accept", body, "", "")
+		}(email)
+	}
+	close(start)
+
+	successes, rejected := 0, 0
+	for range 2 {
+		response := <-responses
+		switch response.Code {
+		case http.StatusCreated:
+			successes++
+		case http.StatusUnprocessableEntity:
+			if !strings.Contains(response.Body.String(), "invalid_invite") {
+				t.Fatalf("losing concurrent request must receive invalid_invite, got %d: %s", response.Code, response.Body.String())
+			}
+			rejected++
+		default:
+			t.Fatalf("unexpected concurrent acceptance status %d: %s", response.Code, response.Body.String())
+		}
+	}
+	if successes != 1 || rejected != 1 {
+		t.Fatalf("one-use invite must allow exactly one concurrent winner, got successes=%d rejected=%d", successes, rejected)
+	}
+
+	var createdUsers int
+	if err := f.pool.QueryRow(context.Background(),
+		"SELECT COUNT(*) FROM users WHERE email IN ($1,$2)", emails[0], emails[1],
+	).Scan(&createdUsers); err != nil {
+		t.Fatal(err)
+	}
+	if createdUsers != 1 {
+		t.Fatalf("concurrent acceptance must create exactly one organizer, got %d", createdUsers)
+	}
+
+	var acceptedByUserID string
+	var usedAt *time.Time
+	if err := f.pool.QueryRow(context.Background(),
+		"SELECT accepted_by_user_id::text,used_at FROM organizer_invites WHERE id=$1", created.Invite.ID,
+	).Scan(&acceptedByUserID, &usedAt); err != nil {
+		t.Fatal(err)
+	}
+	if acceptedByUserID == "" || usedAt == nil {
+		t.Fatal("winning registration must consume the invitation and record the accepted user")
+	}
+
+	var sessionCount int
+	if err := f.pool.QueryRow(context.Background(),
+		"SELECT COUNT(*) FROM sessions WHERE user_id=$1", acceptedByUserID,
+	).Scan(&sessionCount); err != nil {
+		t.Fatal(err)
+	}
+	if sessionCount != 1 {
+		t.Fatalf("winning organizer must receive exactly one session, got %d", sessionCount)
+	}
+}
