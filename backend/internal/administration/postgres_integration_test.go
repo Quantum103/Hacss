@@ -32,16 +32,16 @@ type testPinger struct{ pool *pgxpool.Pool }
 func (p testPinger) Ping(ctx context.Context) error { return p.pool.Ping(ctx) }
 
 type testFixture struct {
-	pool             *pgxpool.Pool
-	router           http.Handler
-	adminCookie      string
-	adminCSRF        string
-	studentCookie    string
-	organizerCookie  string
-	curatorCookie    string
-	studentID        string
-	organizerID      string
-	curatorID        string
+	pool            *pgxpool.Pool
+	router          http.Handler
+	adminCookie     string
+	adminCSRF       string
+	studentCookie   string
+	organizerCookie string
+	curatorCookie   string
+	studentID       string
+	organizerID     string
+	curatorID       string
 }
 
 func newTestFixture(t *testing.T) *testFixture {
