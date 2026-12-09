@@ -79,12 +79,14 @@ describe('registration validation', () => {
 });
 
 describe('login validation', () => {
-  it('requires a valid email and a password no longer than 128 characters', () => {
+  it('accepts an email or curator full name and validates the password length', () => {
     expect(validateLogin({ email: 'student@example.edu', password: 'pass' })).toEqual({});
-    expect(validateLogin({ email: 'broken', password: '' })).toMatchObject({
+    expect(validateLogin({ email: 'Иванов Иван Иванович', password: 'pass' })).toEqual({});
+    expect(validateLogin({ email: '', password: '' })).toMatchObject({
       email: expect.any(String),
       password: expect.any(String),
     });
+    expect(validateLogin({ email: 'И'.repeat(121), password: 'pass' })).toHaveProperty('email');
     expect(validateLogin({ email: 'student@example.edu', password: 'x'.repeat(129) })).toHaveProperty('password');
   });
 });
