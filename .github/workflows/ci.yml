@@ -51,7 +51,12 @@ jobs:
         run: go vet ./...
       - name: Verify Go formatting
         working-directory: backend
-        run: test -z "$(gofmt -l $(find . -type f -name '*.go'))"
+        run: |
+          unformatted="$(gofmt -l $(find . -type f -name '*.go'))"
+          if [ -n "$unformatted" ]; then
+            printf 'Go files require gofmt:\\n%s\\n' "$unformatted"
+            exit 1
+          fi
       - name: Print backend coverage
         working-directory: backend
         run: go tool cover -func=coverage.out
