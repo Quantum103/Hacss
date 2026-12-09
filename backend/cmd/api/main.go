@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
@@ -11,9 +12,12 @@ import (
 	"strconv"
 	"syscall"
 
+	"github.com/Quantum103/Hacss/backend/internal/auth"
 	"github.com/Quantum103/Hacss/backend/internal/config"
 	"github.com/Quantum103/Hacss/backend/internal/database"
+	"github.com/Quantum103/Hacss/backend/internal/events"
 	"github.com/Quantum103/Hacss/backend/internal/httpserver"
+	"github.com/Quantum103/Hacss/backend/internal/moderation"
 )
 
 func main() {
@@ -41,10 +45,47 @@ func run() error {
 	}
 	defer pool.Close()
 
+	authService, err := auth.NewService(auth.NewPostgresRepository(pool.Raw()), auth.Argon2idHasher{})
+	if err != nil {
+		return fmt.Errorf("initialize authentication service: %w", err)
+	}
+	authHandler := auth.NewHandler(authService, cfg.Security)
+
+	eventRepository, err := events.NewPostgresRepository(pool.Raw())
+	if err != nil {
+		return fmt.Errorf("initialize events repository: %w", err)
+	}
+	eventService, err := events.NewService(eventRepository)
+	if err != nil {
+		return fmt.Errorf("initialize events service: %w", err)
+	}
+	eventHandler, err := events.NewHandler(eventService)
+	if err != nil {
+		return fmt.Errorf("initialize events handler: %w", err)
+	}
+
+	moderationRepository, err := moderation.NewPostgresRepository(pool.Raw())
+	if err != nil {
+		return fmt.Errorf("initialize moderation repository: %w", err)
+	}
+	moderationService, err := moderation.NewService(moderationRepository, eventService)
+	if err != nil {
+		return fmt.Errorf("initialize moderation service: %w", err)
+	}
+	moderationHandler, err := moderation.NewHandler(moderationService)
+	if err != nil {
+		return fmt.Errorf("initialize moderation handler: %w", err)
+	}
+
 	address := net.JoinHostPort(cfg.HTTP.Host, strconv.Itoa(cfg.HTTP.Port))
 	server := &http.Server{
 		Addr:              address,
-		Handler:           httpserver.NewRouter(logger, pool, cfg.Database.ConnectTimeout),
+		Handler: httpserver.NewRouter(logger, pool, cfg.Database.ConnectTimeout, httpserver.RouterOptions{
+			AllowedOrigins: cfg.Security.AllowedOrigins,
+			AuthHandler: authHandler,
+			EventsHandler: eventHandler,
+			ModerationHandler: moderationHandler,
+		}),
 		ReadHeaderTimeout: cfg.HTTP.ReadTimeout,
 		ReadTimeout:       cfg.HTTP.ReadTimeout,
 		WriteTimeout:      cfg.HTTP.WriteTimeout,

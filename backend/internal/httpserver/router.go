@@ -1,44 +1,31 @@
 package httpserver
 
 import (
-	"fmt"
 	"log/slog"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/Quantum103/Hacss/backend/internal/auth"
-	"github.com/Quantum103/Hacss/backend/internal/config"
+	"github.com/Quantum103/Hacss/backend/internal/events"
+	"github.com/Quantum103/Hacss/backend/internal/moderation"
 	"github.com/go-chi/chi/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/go-chi/chi/v5/middleware"
 )
 
 const APIPrefix = "/api/v1"
 
 type RouterOptions struct {
-	AllowedOrigins []string
-	MountAuth func(chi.Router)
+	AllowedOrigins    []string
+	AuthHandler       *auth.Handler
+	EventsHandler     *events.Handler
+	ModerationHandler *moderation.Handler
 }
 
 func NewRouter(logger *slog.Logger,db pinger,readinessTimeout time.Duration,options ...RouterOptions)http.Handler{
 	var cfg RouterOptions
 	if len(options) > 0 {
 		cfg = options[0]
-	} else if provider, ok := db.(interface{ Raw() *pgxpool.Pool }); ok {
-		// P.01's API bootstrap calls NewRouter(logger, pool, timeout). Wire the
-		// authentication module here so the existing bootstrap remains stable.
-		applicationConfig, err := config.Load()
-		if err != nil {
-			panic(fmt.Errorf("load authentication configuration: %w", err))
-		}
-		service, err := auth.NewService(auth.NewPostgresRepository(provider.Raw()), auth.Argon2idHasher{})
-		if err != nil {
-			panic(fmt.Errorf("initialize authentication service: %w", err))
-		}
-		handler := auth.NewHandler(service, applicationConfig.Security)
-		cfg.AllowedOrigins = applicationConfig.Security.AllowedOrigins
-		cfg.MountAuth = handler.MountRoutes
 	}
 	r:=chi.NewRouter()
 	r.Use(middleware.RequestID)
@@ -51,7 +38,15 @@ func NewRouter(logger *slog.Logger,db pinger,readinessTimeout time.Duration,opti
 	api:=chi.NewRouter()
 	api.NotFound(func(w http.ResponseWriter,r *http.Request){writeError(w,r,http.StatusNotFound,"not_found","The requested resource was not found.",nil)})
 	api.MethodNotAllowed(func(w http.ResponseWriter,r *http.Request){writeError(w,r,http.StatusMethodNotAllowed,"method_not_allowed","The HTTP method is not allowed for this resource.",nil)})
-	if cfg.MountAuth!=nil{api.Route("/auth",cfg.MountAuth)}
+	if cfg.AuthHandler != nil {
+		api.Route("/auth", cfg.AuthHandler.MountRoutes)
+	}
+	if cfg.EventsHandler != nil {
+		cfg.EventsHandler.MountRoutes(api, cfg.AuthHandler)
+	}
+	if cfg.ModerationHandler != nil {
+		cfg.ModerationHandler.MountRoutes(api, cfg.AuthHandler)
+	}
 	r.Mount(APIPrefix,api)
 	r.NotFound(func(w http.ResponseWriter,r *http.Request){writeError(w,r,http.StatusNotFound,"not_found","The requested resource was not found.",nil)})
 	r.MethodNotAllowed(func(w http.ResponseWriter,r *http.Request){writeError(w,r,http.StatusMethodNotAllowed,"method_not_allowed","The HTTP method is not allowed for this resource.",nil)})
