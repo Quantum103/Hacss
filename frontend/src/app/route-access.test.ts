@@ -36,3 +36,17 @@ describe('protected route decisions', () => {
     });
   });
 });
+
+ 
+describe('curator route access', () => {
+  it.each([
+    ['student', '/student'],
+    ['organizer', '/organizer'],
+    ['admin', '/admin'],
+  ] as const)('redirects %s away from the curator workspace', (role, homePath) => {
+    expect(resolveProtectedRoute(false, null, role, 'curator')).toEqual({
+      kind: 'redirect',
+      to: homePath,
+    });
+  });
+});

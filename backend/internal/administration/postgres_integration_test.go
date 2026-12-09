@@ -21,6 +21,7 @@ import (
 	"github.com/Quantum103/Hacss/backend/internal/administration"
 	"github.com/Quantum103/Hacss/backend/internal/auth"
 	"github.com/Quantum103/Hacss/backend/internal/config"
+	"github.com/Quantum103/Hacss/backend/internal/curator"
 	"github.com/Quantum103/Hacss/backend/internal/httpserver"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -42,6 +43,8 @@ type testFixture struct {
 	studentID       string
 	organizerID     string
 	curatorID       string
+	groupID         string
+	adminID         string
 }
 
 func newTestFixture(t *testing.T) *testFixture {
@@ -134,11 +137,12 @@ func newTestFixture(t *testing.T) *testFixture {
 		return id
 	}
 	studentGroup := "CS-01"
-	fixture := &testFixture{pool: pool}
+	fixture := &testFixture{pool: pool, groupID: groupID}
 	fixture.studentID = insertUser("Student", "student@example.test", "student", &studentGroup)
 	fixture.organizerID = insertUser("Organizer", "organizer@example.test", "organizer", nil)
 	fixture.curatorID = insertUser("Curator", "curator@example.test", "curator", nil)
 	adminID := insertUser("Administrator", "admin@example.test", "admin", nil)
+	fixture.adminID = adminID
 
 	authService, err := auth.NewService(auth.NewPostgresRepository(pool), auth.Argon2idHasher{})
 	if err != nil {
@@ -160,6 +164,15 @@ func newTestFixture(t *testing.T) *testFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
+
+	curatorRepository, err := curator.NewPostgresRepository(pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	curatorHandler, err := curator.NewHandler(curatorRepository)
+	if err != nil {
+		t.Fatal(err)
+	}
 	fixture.router = httpserver.NewRouter(
 		slog.New(slog.NewTextHandler(io.Discard, nil)),
 		testPinger{pool: pool},
@@ -168,6 +181,7 @@ func newTestFixture(t *testing.T) *testFixture {
 			AllowedOrigins:        []string{testOrigin},
 			AuthHandler:           authHandler,
 			AdministrationHandler: administrationHandler,
+			CuratorHandler:        curatorHandler,
 		},
 	)
 	fixture.adminCookie, fixture.adminCSRF = createSession(t, pool, adminID)
@@ -596,5 +610,99 @@ func TestOrganizerInvitationConcurrentAcceptanceIsSingleUse(t *testing.T) {
 	}
 	if sessionCount != 1 {
 		t.Fatalf("winning organizer must receive exactly one session, got %d", sessionCount)
+	}
+}
+
+
+func TestCuratorDashboardIsScopedToAssignedGroups(t *testing.T) {
+	f := newTestFixture(t)
+
+	var otherGroupID string
+	if err := f.pool.QueryRow(context.Background(),
+		"INSERT INTO student_groups (name) VALUES ('CS-02') RETURNING id::text",
+	).Scan(&otherGroupID); err != nil {
+		t.Fatal(err)
+	}
+
+	var otherStudentID string
+	if err := f.pool.QueryRow(context.Background(),
+		"INSERT INTO users (full_name,student_group,student_group_id,email,password_hash,role) "+
+			"VALUES ('Other Student','CS-02',$1,'other-student@example.test','integration-test-hash','student') RETURNING id::text",
+		otherGroupID,
+	).Scan(&otherStudentID); err != nil {
+		t.Fatal(err)
+	}
+
+	var otherCuratorID, emptyCuratorID string
+	if err := f.pool.QueryRow(context.Background(),
+		"INSERT INTO users (full_name,email,password_hash,role) "+
+			"VALUES ('Other Curator','other-curator@example.test','integration-test-hash','curator') RETURNING id::text",
+	).Scan(&otherCuratorID); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.pool.QueryRow(context.Background(),
+		"INSERT INTO users (full_name,email,password_hash,role) "+
+			"VALUES ('Unassigned Curator','empty-curator@example.test','integration-test-hash','curator') RETURNING id::text",
+	).Scan(&emptyCuratorID); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err := f.pool.Exec(context.Background(),
+		"INSERT INTO curator_group_assignments (curator_id,student_group_id,assigned_by_admin_id) "+
+			"VALUES ($1,$2,$3),($4,$5,$3)",
+		f.curatorID, f.groupID, f.adminID, otherCuratorID, otherGroupID,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	unauthenticated := f.request(http.MethodGet, "/curator/dashboard", "", "", "")
+	if unauthenticated.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated curator dashboard request must return 401, got %d", unauthenticated.Code)
+	}
+	for role, cookie := range map[string]string{
+		"student":   f.studentCookie,
+		"organizer": f.organizerCookie,
+		"admin":     f.adminCookie,
+	} {
+		response := f.request(http.MethodGet, "/curator/dashboard", "", cookie, "")
+		if response.Code != http.StatusForbidden {
+			t.Fatalf("%s must not access the curator dashboard, got %d: %s", role, response.Code, response.Body.String())
+		}
+	}
+
+	response := f.request(http.MethodGet, "/curator/dashboard", "", f.curatorCookie, "")
+	if response.Code != http.StatusOK {
+		t.Fatalf("curator dashboard: expected 200, got %d: %s", response.Code, response.Body.String())
+	}
+	if response.Header().Get("Cache-Control") != "no-store" {
+		t.Fatal("curator dashboard response must not be cached")
+	}
+	dashboard := readData[curator.Dashboard](t, response)
+	if dashboard.Curator.ID != f.curatorID || dashboard.Curator.FullName != "Curator" {
+		t.Fatalf("dashboard must describe the authenticated curator: %+v", dashboard.Curator)
+	}
+	if dashboard.Statistics.GroupCount != 1 || dashboard.Statistics.StudentCount != 1 {
+		t.Fatalf("statistics must include only the curator's assigned group: %+v", dashboard.Statistics)
+	}
+	if len(dashboard.Groups) != 1 || dashboard.Groups[0].ID != f.groupID || dashboard.Groups[0].Name != "CS-01" {
+		t.Fatalf("dashboard returned a group not assigned to this curator: %+v", dashboard.Groups)
+	}
+	if dashboard.Groups[0].StudentCount != 1 || len(dashboard.Groups[0].Students) != 1 ||
+		dashboard.Groups[0].Students[0].ID != f.studentID || dashboard.Groups[0].Students[0].FullName != "Student" {
+		t.Fatalf("dashboard returned unexpected students: %+v", dashboard.Groups[0])
+	}
+	if strings.Contains(response.Body.String(), "other-student@example.test") || strings.Contains(response.Body.String(), otherStudentID) {
+		t.Fatal("dashboard must not expose another curator's students or student email addresses")
+	}
+
+	emptyCookie, _ := createSession(t, f.pool, emptyCuratorID)
+	emptyResponse := f.request(http.MethodGet, "/curator/dashboard", "", emptyCookie, "")
+	if emptyResponse.Code != http.StatusOK {
+		t.Fatalf("curator with no assigned groups must receive an empty dashboard, got %d: %s", emptyResponse.Code, emptyResponse.Body.String())
+	}
+	emptyDashboard := readData[curator.Dashboard](t, emptyResponse)
+	if len(emptyDashboard.Groups) != 0 || emptyDashboard.Statistics.GroupCount != 0 || emptyDashboard.Statistics.StudentCount != 0 {
+		t.Fatalf("unassigned curator must receive empty groups and zero counts: %+v", emptyDashboard)
 	}
 }

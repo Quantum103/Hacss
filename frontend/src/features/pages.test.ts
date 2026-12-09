@@ -6,6 +6,7 @@ import { AdminPage } from '@/features/admin/pages/admin-page';
 import { LoginPage } from '@/features/auth/pages/login-page';
 import { RegisterPage } from '@/features/auth/pages/register-page';
 import { HomePage } from '@/features/events/pages/home-page';
+import { CuratorPage } from '@/features/curator/pages/curator-page';
 import { OrganizerPage } from '@/features/organizer/pages/organizer-page';
 import { StudentPage } from '@/features/student/pages/student-page';
 
@@ -53,4 +54,13 @@ describe('CAMPUS pages', () => {
 
     expect(html).toContain(heading);
   });
+ 
+  it('renders the curator dashboard with its loading state', () => {
+    const html = renderPage(createElement(CuratorPage));
+
+    expect(html).toContain('Панель куратора');
+    expect(html).toContain('Загрузка данных куратора');
+    expect(html).toContain('Обновить данные');
+  });
 });
+

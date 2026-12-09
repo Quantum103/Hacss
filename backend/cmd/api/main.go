@@ -15,6 +15,7 @@ import (
 	"github.com/Quantum103/Hacss/backend/internal/administration"
 	"github.com/Quantum103/Hacss/backend/internal/auth"
 	"github.com/Quantum103/Hacss/backend/internal/config"
+	"github.com/Quantum103/Hacss/backend/internal/curator"
 	"github.com/Quantum103/Hacss/backend/internal/database"
 	"github.com/Quantum103/Hacss/backend/internal/events"
 	"github.com/Quantum103/Hacss/backend/internal/httpserver"
@@ -105,6 +106,15 @@ func run() error {
 		return fmt.Errorf("initialize administration handler: %w", err)
 	}
 
+	curatorRepository, err := curator.NewPostgresRepository(pool.Raw())
+	if err != nil {
+		return fmt.Errorf("initialize curator repository: %w", err)
+	}
+	curatorHandler, err := curator.NewHandler(curatorRepository)
+	if err != nil {
+		return fmt.Errorf("initialize curator handler: %w", err)
+	}
+
 	address := net.JoinHostPort(cfg.HTTP.Host, strconv.Itoa(cfg.HTTP.Port))
 	server := &http.Server{
 		Addr: address,
@@ -115,6 +125,7 @@ func run() error {
 			ModerationHandler:     moderationHandler,
 			RegistrationsHandler:  registrationHandler,
 			AdministrationHandler: administrationHandler,
+			CuratorHandler:         curatorHandler,
 		}),
 		ReadHeaderTimeout: cfg.HTTP.ReadTimeout,
 		ReadTimeout:       cfg.HTTP.ReadTimeout,
