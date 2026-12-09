@@ -145,7 +145,8 @@ func newTestFixture(t *testing.T) *testFixture {
 		t.Fatal(err)
 	}
 	authHandler := auth.NewHandler(authService, config.SecurityConfig{
-		AllowedOrigins: []string{testOrigin}, SessionCookieName: "campus_session",
+		AllowedOrigins:    []string{testOrigin},
+		SessionCookieName: "campus_session",
 	})
 	administrationRepository, err := administration.NewPostgresRepository(pool)
 	if err != nil {
