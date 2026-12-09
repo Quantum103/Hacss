@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"log/slog"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -123,7 +124,7 @@ func TestStudentAttendanceAndPrivateEventReviewWorkflow(t *testing.T) {
 		t.Fatal(err)
 	}
 	router := httpserver.NewRouter(
-		slog.New(slog.NewTextHandler(nil, nil)),
+		slog.New(slog.NewTextHandler(io.Discard, nil)),
 		poolPinger{pool: f.pool},
 		time.Second,
 		httpserver.RouterOptions{AuthHandler: authHandler, RegistrationsHandler: registrationHandler},
