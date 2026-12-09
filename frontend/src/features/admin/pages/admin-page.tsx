@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { CheckCircle2, Clock3, MapPin, XCircle, CalendarDays, History, ShieldCheck } from 'lucide-react';
+import { CheckCircle2, Clock3, MapPin, XCircle, CalendarDays, History, ShieldCheck, Users } from 'lucide-react';
 import { ApiError } from '@/shared/api/errors';
 import { useOptionalAuth } from '@/app/providers/auth-provider';
 import type { CampusEvent, EventCategory, EventStatus, ModerationLog } from '@/shared/types/common';
@@ -11,6 +11,7 @@ import {
   rejectAdminEvent,
 } from '@/features/admin/api';
 import { formatEventDate, formatEventRange } from '@/features/events/date-utils';
+import { ParticipantsDialog } from '@/features/registrations/components/participants-dialog';
 import { Badge } from '@/shared/ui/badge';
 import { Button } from '@/shared/ui/button';
 import { Card, CardContent } from '@/shared/ui/card';
@@ -66,6 +67,7 @@ export function AdminPage() {
   const [actionLoading, setActionLoading] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [participantsOpen, setParticipantsOpen] = useState(false);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -266,6 +268,11 @@ export function AdminPage() {
                       <p className="text-muted-foreground">Категория: {selected.category}</p>
                       <p className="text-muted-foreground">Вместимость: {selected.capacity === null ? 'без ограничений' : selected.capacity}</p>
                       <p className="text-muted-foreground">Создано: {formatEventDate(selected.createdAt)}</p>
+                      <div className="pt-2">
+                        <Button size="sm" variant="outline" onClick={() => setParticipantsOpen(true)} className="gap-1.5">
+                          <Users className="size-3.5" aria-hidden="true" /> Участники
+                        </Button>
+                      </div>
                     </div>
 
                     {selected.status === 'pending' && (
@@ -330,6 +337,12 @@ export function AdminPage() {
           </div>
         </div>
       </div>
+      <ParticipantsDialog
+        event={selected}
+        scope="admin"
+        open={participantsOpen && selected !== null}
+        onOpenChange={setParticipantsOpen}
+      />
     </section>
   );
 }

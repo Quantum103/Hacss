@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
-import { CalendarPlus, Edit3, Send, MapPin, CalendarDays, RefreshCw } from 'lucide-react';
+import { CalendarPlus, Edit3, Send, MapPin, CalendarDays, RefreshCw, Users } from 'lucide-react';
 import { ApiError } from '@/shared/api/errors';
 import { useOptionalAuth } from '@/app/providers/auth-provider';
 import type { CampusEvent, EventCategory, EventInput, EventStatus } from '@/shared/types/common';
 import { EventForm } from '@/features/organizer/components/event-form';
+import { ParticipantsDialog } from '@/features/registrations/components/participants-dialog';
 import {
   createOrganizerEvent,
   getOrganizerEvent,
@@ -63,6 +64,7 @@ export function OrganizerPage() {
   const [formError, setFormError] = useState<string | null>(null);
   const [actionID, setActionID] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [participantsEvent, setParticipantsEvent] = useState<CampusEvent | null>(null);
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
   const [reload, setReload] = useState(0);
@@ -230,6 +232,9 @@ export function OrganizerPage() {
                           {event.status === 'approved' && <p className="mt-2 text-xs text-muted-foreground">Изменение данных отправит событие на повторную модерацию.</p>}
                         </div>
                         <div className="flex shrink-0 flex-wrap gap-2">
+                          <Button size="sm" variant="outline" onClick={() => setParticipantsEvent(event)} disabled={actionID === event.id} className="gap-1.5">
+                            <Users className="size-3.5" aria-hidden="true" /> Участники
+                          </Button>
                           <Button size="sm" variant="outline" onClick={() => void openEdit(event.id)} disabled={actionID === event.id} className="gap-1.5">
                             <Edit3 className="size-3.5" aria-hidden="true" /> Изменить
                           </Button>
@@ -256,6 +261,12 @@ export function OrganizerPage() {
           </>
         )}
       </div>
+      <ParticipantsDialog
+        event={participantsEvent}
+        scope="organizer"
+        open={participantsEvent !== null}
+        onOpenChange={(open) => { if (!open) setParticipantsEvent(null); }}
+      />
     </section>
   );
 }

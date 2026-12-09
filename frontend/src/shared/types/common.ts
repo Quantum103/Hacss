@@ -48,3 +48,30 @@ export type ModerationLog = {
   comment: string | null;
   createdAt: string;
 };
+
+export type Registration = {
+  id: UUID;
+  eventId: UUID;
+  status: RegistrationStatus;
+  createdAt: string;
+  updatedAt: string;
+  cancelledAt: string | null;
+};
+
+export type RegisteredEventSummary = Pick<
+  CampusEvent,
+  'id' | 'title' | 'category' | 'location' | 'startsAt' | 'endsAt' | 'status'
+>;
+
+export type StudentRegistration = Registration & {
+  event: RegisteredEventSummary;
+};
+
+export type RegistrationParticipant = Registration & {
+  student: {
+    id: UUID;
+    fullName: string;
+    group: string | null;
+    email: string;
+  };
+};
