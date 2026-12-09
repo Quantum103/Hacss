@@ -44,7 +44,7 @@ jobs:
 
       - name: Resolve Go modules and checksums
         working-directory: backend
-        run: go mod tidy
+        run: go mod tidy -diff
 
       - name: Run backend tests with race detector and coverage
         working-directory: backend
