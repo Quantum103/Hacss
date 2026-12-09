@@ -253,7 +253,7 @@ func (h *Handler) writeServiceError(w http.ResponseWriter, r *http.Request, err 
 	case errors.Is(err, ErrEmailAlreadyExists):
 		writeAuthError(w, r, http.StatusConflict, "email_already_exists", "An account with this email already exists.", nil)
 	case errors.Is(err, ErrStudentGroupNotFound):
-		writeAuthError(w, r, http.StatusUnprocessableEntity, "invalid_group", "Select an existing curator.", map[string]any{"fields": map[string]string{"group": "Select a curator from the available list."}})
+		writeAuthError(w, r, http.StatusUnprocessableEntity, "invalid_group", "The group does not exist or is not assigned to a curator.", map[string]any{"fields": map[string]string{"group": "Enter a group that is assigned to a curator."}})
 	case errors.Is(err, ErrOrganizerInviteInvalid):
 		writeAuthError(w, r, http.StatusUnprocessableEntity, "invalid_invite", "This organizer invitation is invalid, expired, already used, or revoked.", nil)
 	case errors.Is(err, ErrInvalidCredentials):
