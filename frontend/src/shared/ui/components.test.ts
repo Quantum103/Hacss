@@ -55,7 +55,7 @@ describe('shared UI components', () => {
     const html = render(
       createElement(
         Card,
-        { 'data-testid': 'event-card' },
+        { id: 'event-card' },
         createElement(
           CardHeader,
           null,
@@ -67,7 +67,7 @@ describe('shared UI components', () => {
       ),
     );
 
-    expect(html).toContain('data-testid="event-card"');
+    expect(html).toContain('id="event-card"');
     expect(html).toContain('<h2');
     expect(html).toContain('Campus event');
     expect(html).toContain('Event details');
