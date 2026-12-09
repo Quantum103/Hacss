@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
-import { CalendarDays, MapPin, TicketCheck } from 'lucide-react';
+import { CalendarDays, MapPin } from 'lucide-react';
 import { ApiError } from '@/shared/api/errors';
 import type { RegistrationStatus, StudentRegistration } from '@/shared/types/common';
 import { cancelMyEventRegistration, listMyRegistrations } from '@/features/registrations/api';
