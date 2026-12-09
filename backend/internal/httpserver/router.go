@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Quantum103/Hacss/backend/internal/administration"
 	"github.com/Quantum103/Hacss/backend/internal/auth"
 	"github.com/Quantum103/Hacss/backend/internal/events"
 	"github.com/Quantum103/Hacss/backend/internal/moderation"
@@ -22,6 +23,7 @@ type RouterOptions struct {
 	EventsHandler        *events.Handler
 	ModerationHandler    *moderation.Handler
 	RegistrationsHandler *registrations.Handler
+	AdministrationHandler *administration.Handler
 }
 
 func NewRouter(logger *slog.Logger, db pinger, readinessTimeout time.Duration, options ...RouterOptions) http.Handler {
@@ -55,6 +57,9 @@ func NewRouter(logger *slog.Logger, db pinger, readinessTimeout time.Duration, o
 	}
 	if cfg.RegistrationsHandler != nil {
 		cfg.RegistrationsHandler.MountRoutes(api, cfg.AuthHandler)
+	}
+	if cfg.AdministrationHandler != nil {
+		cfg.AdministrationHandler.MountRoutes(api, cfg.AuthHandler)
 	}
 	r.Mount(APIPrefix, api)
 	r.NotFound(func(w http.ResponseWriter, r *http.Request) {

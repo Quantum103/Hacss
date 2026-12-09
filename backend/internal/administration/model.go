@@ -1,0 +1,47 @@
+package administration
+
+import "time"
+
+type Organization struct {
+	ID             string    `json:"id"`
+	Name           string    `json:"name"`
+	OrganizerCount int       `json:"organizerCount"`
+	CreatedAt      time.Time `json:"createdAt"`
+	UpdatedAt      time.Time `json:"updatedAt"`
+}
+
+type CuratorSummary struct {
+	ID       string `json:"id"`
+	FullName string `json:"fullName"`
+	Email    string `json:"email"`
+}
+
+type StudentGroup struct {
+	ID          string          `json:"id"`
+	Name        string          `json:"name"`
+	StudentCount int            `json:"studentCount"`
+	Curator     *CuratorSummary `json:"curator"`
+	CreatedAt   time.Time       `json:"createdAt"`
+	UpdatedAt   time.Time       `json:"updatedAt"`
+}
+
+type Curator struct {
+	ID                 string    `json:"id"`
+	FullName           string    `json:"fullName"`
+	Email              string    `json:"email"`
+	AssignedGroupCount int       `json:"assignedGroupCount"`
+	CreatedAt          time.Time `json:"createdAt"`
+}
+
+type Organizer struct {
+	ID               string    `json:"id"`
+	FullName         string    `json:"fullName"`
+	Email            string    `json:"email"`
+	OrganizationID   *string   `json:"organizationId"`
+	OrganizationName *string   `json:"organizationName"`
+	CreatedAt        time.Time `json:"createdAt"`
+}
+
+type CreateNameInput struct {
+	Name string
+}
