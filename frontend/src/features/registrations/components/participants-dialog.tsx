@@ -85,13 +85,14 @@ export function ParticipantsDialog({
   const [downloading, setDownloading] = useState(false);
   const [downloadError, setDownloadError] = useState<string | null>(null);
   const [downloadNotice, setDownloadNotice] = useState<string | null>(null);
+  const eventID = event?.id;
 
   useEffect(() => {
-    if (!open || !event) return;
+    if (!open || !eventID) return;
     const controller = new AbortController();
     setLoading(true);
     setError(null);
-    void listEventParticipants(scope, event.id, {
+    void listEventParticipants(scope, eventID, {
       status,
       page,
       pageSize: 10,
@@ -109,7 +110,7 @@ export function ParticipantsDialog({
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [open, event?.id, scope, status, page, reload]);
+  }, [open, eventID, scope, status, page, reload]);
 
   const changeStatus = (next: RegistrationStatus) => {
     setStatus(next);

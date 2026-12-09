@@ -18,7 +18,12 @@ function parseFilename(disposition: string | null): string {
 }
 
 function safeFilename(filename: string): string {
-  const cleaned = filename.replace(/[\\/\u0000-\u001f\u007f]/g, '_').trim();
+  const cleaned = Array.from(filename, (character) => {
+    const code = character.charCodeAt(0);
+    if (character === '/' || character === '\\') return '_';
+    if (code < 32 || code === 127) return '_';
+    return character;
+  }).join('').trim();
   return cleaned || 'participants.csv';
 }
 
