@@ -212,7 +212,7 @@ describe('admin dictionary management API', () => {
   });
 
   it('loads live organizations, groups, curators and organizers', async () => {
-    const fetchMock = vi.fn().mockResolvedValue(success([]));
+    const fetchMock = vi.fn().mockImplementation(() => Promise.resolve(success([])));
     vi.stubGlobal('fetch', fetchMock);
     const [organizations, groups, curators, organizers] = await Promise.all([
       listAdminOrganizations(),
