@@ -115,11 +115,11 @@ describe('curator dashboard view', () => {
 
 describe('curator dashboard API', () => {
   it('requests the authenticated curator dashboard and can be called again to refresh it', async () => {
-    const fetchMock = vi.fn().mockResolvedValue(
-      new Response(JSON.stringify({ data: dashboard }), {
+    const fetchMock = vi.fn().mockImplementation(
+      () => Promise.resolve(new Response(JSON.stringify({ data: dashboard }), {
         status: 200,
         headers: { 'Content-Type': 'application/json' },
-      }),
+      })),
     );
     vi.stubGlobal('fetch', fetchMock);
 
