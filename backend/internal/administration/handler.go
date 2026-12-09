@@ -275,4 +275,3 @@ type curatorRequest struct {
 type organizationAssignmentRequest struct {
 	OrganizationID string `json:"organizationId"`
 }
-
