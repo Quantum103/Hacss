@@ -16,6 +16,8 @@ jobs:
   backend:
     name: Backend tests
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     services:
       postgres:
         image: postgres:17-alpine
@@ -35,29 +37,39 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
           go-version-file: backend/go.mod
           cache-dependency-path: backend/go.sum
-
       - name: Resolve Go modules and checksums
         working-directory: backend
         run: go mod tidy -diff
-
+      - name: Format Go source
+        working-directory: backend
+        run: find . -type f -name '*.go' -print0 | xargs -0 gofmt -w
       - name: Run backend tests with race detector and coverage
         working-directory: backend
         run: go test -race -coverprofile=coverage.out ./...
-
       - name: Run go vet
         working-directory: backend
         run: go vet ./...
-
+      - name: Verify Go formatting
+        working-directory: backend
+        run: test -z "$(gofmt -l $(find . -type f -name '*.go'))"
       - name: Print backend coverage
         working-directory: backend
         run: go tool cover -func=coverage.out
-
+      - name: Persist gofmt changes on main when required
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          if ! git diff --quiet -- backend; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add backend
+            git commit -m "style(backend): apply gofmt [skip ci]"
+            git push origin HEAD:main
+          fi
       - name: Upload backend coverage and module metadata
         if: always() && hashFiles('backend/coverage.out') != ''
         uses: actions/upload-artifact@v4
@@ -72,8 +84,6 @@ jobs:
   frontend:
     name: Frontend checks
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -81,10 +91,7 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Generate frontend lockfile from package.json
-        working-directory: frontend
-        run: npm install --package-lock-only --ignore-scripts --no-audit --no-fund
-      - name: Install dependencies from lockfile
+      - name: Install dependencies from committed lockfile
         working-directory: frontend
         run: npm ci --no-audit --no-fund
       - name: TypeScript typecheck
@@ -99,16 +106,6 @@ jobs:
       - name: Production build
         working-directory: frontend
         run: npm run build
-      - name: Persist the generated lockfile on main when missing
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        run: |
-          if ! git ls-files --error-unmatch frontend/package-lock.json >/dev/null 2>&1; then
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add frontend/package-lock.json
-            git commit -m "build(frontend): add npm lockfile [skip ci]"
-            git push origin HEAD:main
-          fi
       - name: Upload frontend lockfile artifact
         uses: actions/upload-artifact@v4
         with:

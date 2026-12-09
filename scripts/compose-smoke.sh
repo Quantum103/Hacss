@@ -11,9 +11,7 @@ fail() { echo "SMOKE TEST FAILED: $*" >&2; exit 1; }
 wait_for_url() {
   local url="$1" output="$2"
   for attempt in $(seq 1 60); do
-    if curl --fail --silent --show-error --max-time 3 "$url" -o "$output" 2>/dev/null; then
-      return 0
-    fi
+    if curl --fail --silent --show-error --max-time 3 "$url" -o "$output" 2>/dev/null; then return 0; fi
     sleep 1
   done
   docker compose ps >&2 || true
@@ -47,7 +45,7 @@ login() {
   curl --fail --silent --show-error --cookie-jar "$cookie_jar" -H "Origin: $ORIGIN" \
     -H 'Content-Type: application/json' --data-binary "$payload" "$BASE_URL/api/v1/auth/login" >/dev/null \
     || fail "login failed for $email"
-  curl --fail --silent --show-error --cookie "$cookie_jar" "$BASE_URL/api/v1/auth/me" | jq -e '.data.user.email == "'"$email"'"' >/dev/null \
+  curl --fail --silent --show-error --cookie "$cookie_jar" "$BASE_URL/api/v1/auth/me" | jq -e --arg email "$email" '.data.user.email == $email' >/dev/null \
     || fail "session restoration failed for $email"
   curl --fail --silent --show-error --cookie "$cookie_jar" "$BASE_URL/api/v1/auth/csrf" | jq -er '.data.csrfToken' > "$TMP_DIR/csrf-$(basename "$cookie_jar").txt"
 }
@@ -56,10 +54,8 @@ create_privileged_user() {
   local role="$1" email="$2" full_name="$3" password="$4"
   CAMPUS_CREATE_USER_ROLE="$role" CAMPUS_CREATE_USER_EMAIL="$email" \
   CAMPUS_CREATE_USER_FULL_NAME="$full_name" CAMPUS_CREATE_USER_PASSWORD="$password" \
-    docker compose exec -T \
-      -e CAMPUS_CREATE_USER_ROLE -e CAMPUS_CREATE_USER_EMAIL \
-      -e CAMPUS_CREATE_USER_FULL_NAME -e CAMPUS_CREATE_USER_PASSWORD \
-      backend /app/create-user >/dev/null
+    docker compose exec -T -e CAMPUS_CREATE_USER_ROLE -e CAMPUS_CREATE_USER_EMAIL \
+      -e CAMPUS_CREATE_USER_FULL_NAME -e CAMPUS_CREATE_USER_PASSWORD backend /app/create-user >/dev/null
 }
 
 echo 'Waiting for frontend and same-origin API proxy...'
@@ -108,6 +104,8 @@ EVENT_PAYLOAD="$(jq -cn --arg startsAt "$STARTS_AT" --arg endsAt "$ENDS_AT" '{ti
 post_json "$BASE_URL/api/v1/organizer/events" "$ORGANIZER_COOKIE" "$ORGANIZER_CSRF" "$EVENT_PAYLOAD" "$TMP_DIR/event-create.json"
 EVENT_ID="$(jq -er '.data.id' "$TMP_DIR/event-create.json")"
 [[ "$(jq -r '.data.status' "$TMP_DIR/event-create.json")" == 'draft' ]] || fail 'new event is not a draft'
+expect_status 403 "$TMP_DIR/bad-origin.json" --cookie "$ORGANIZER_COOKIE" -H 'Origin: https://attacker.example' \
+  -H 'Content-Type: application/json' --data-binary "$EVENT_PAYLOAD" "$BASE_URL/api/v1/organizer/events"
 curl --fail --silent --show-error --cookie "$ORGANIZER_COOKIE" -H "Origin: $ORIGIN" -H "X-CSRF-Token: $ORGANIZER_CSRF" \
   -X POST "$BASE_URL/api/v1/organizer/events/$EVENT_ID/submit" > "$TMP_DIR/event-submit.json" || fail 'event submission failed'
 [[ "$(jq -r '.data.status' "$TMP_DIR/event-submit.json")" == 'pending' ]] || fail 'event did not enter moderation queue'
@@ -115,8 +113,13 @@ curl --fail --silent --show-error --cookie "$ADMIN_COOKIE" -H "Origin: $ORIGIN" 
   -X POST "$BASE_URL/api/v1/admin/events/$EVENT_ID/approve" > "$TMP_DIR/event-approve.json" || fail 'admin approval failed'
 [[ "$(jq -r '.data.status' "$TMP_DIR/event-approve.json")" == 'approved' ]] || fail 'admin did not approve event'
 curl --fail --silent --show-error "$BASE_URL/api/v1/events/$EVENT_ID" | jq -e '.data.status == "approved"' >/dev/null || fail 'approved event is not public'
+curl --fail --silent --show-error "$BASE_URL/api/v1/events?q=CAMPUS%20Docker%20Integration%20Event&category=educational&page=1&pageSize=1&sort=startsAt&order=asc" \
+  | jq -e --arg event "$EVENT_ID" '.data | any(.id == $event)' >/dev/null || fail 'public search/filter/pagination did not return the approved event'
 
 echo 'Registering the student and checking participant scopes...'
+curl --fail --silent --show-error --cookie "$STUDENT_COOKIE" -H "Origin: $ORIGIN" -H "X-CSRF-Token: invalid-csrf-token" \
+  -X POST "$BASE_URL/api/v1/events/$EVENT_ID/registrations" -o "$TMP_DIR/bad-csrf.json" -w '%{http_code}' > "$TMP_DIR/bad-csrf.status"
+[[ "$(cat "$TMP_DIR/bad-csrf.status")" == '403' ]] || fail 'invalid CSRF token was not rejected'
 curl --fail --silent --show-error --cookie "$STUDENT_COOKIE" -H "Origin: $ORIGIN" -H "X-CSRF-Token: $STUDENT_CSRF" \
   -X POST "$BASE_URL/api/v1/events/$EVENT_ID/registrations" > "$TMP_DIR/registration.json" || fail 'student event registration failed'
 [[ "$(jq -r '.data.status' "$TMP_DIR/registration.json")" == 'active' ]] || fail 'new registration is not active'
@@ -147,5 +150,7 @@ curl --fail --silent --show-error --cookie "$STUDENT_COOKIE" -H "Origin: $ORIGIN
   -X DELETE "$BASE_URL/api/v1/events/$EVENT_ID/registrations/me" > "$TMP_DIR/registration-cancel.json" || fail 'student cancellation failed'
 [[ "$(jq -r '.data.status' "$TMP_DIR/registration-cancel.json")" == 'cancelled' ]] || fail 'registration did not become cancelled'
 curl --fail --silent --show-error --cookie "$STUDENT_COOKIE" "$BASE_URL/api/v1/me/registrations?status=cancelled" | jq -e --arg event "$EVENT_ID" '.data | any(.eventId == $event and .status == "cancelled")' >/dev/null || fail 'cancelled registration is missing from student history'
+curl --fail --silent --show-error --cookie "$ADMIN_COOKIE" "$BASE_URL/api/v1/admin/events/$EVENT_ID/registrations/export.csv?status=cancelled" -o "$TMP_DIR/cancelled.csv" || fail 'CSV export of cancelled registrations failed'
+grep -q 'sep=;' "$TMP_DIR/cancelled.csv" || fail 'cancelled CSV export is malformed'
 
 echo 'CAMPUS Docker Compose end-to-end smoke tests passed.'
