@@ -55,6 +55,9 @@ jobs:
           unformatted="$(gofmt -l $(find . -type f -name '*.go'))"
           if [ -n "$unformatted" ]; then
             printf 'Go files require gofmt:\\n%s\\n' "$unformatted"
+            while IFS= read -r file; do
+              gofmt -d "$file"
+            done <<< "$unformatted"
             exit 1
           fi
       - name: Print backend coverage
