@@ -12,6 +12,29 @@ describe('role landing pages', () => {
   });
 });
 
+const roleHomes = [
+  ['student', '/student'],
+  ['organizer', '/organizer'],
+  ['curator', '/curator'],
+  ['admin', '/admin'],
+] as const;
+
+describe('complete four-role workspace matrix', () => {
+  it.each(roleHomes)('allows only %s to open its protected workspace', (requiredRole) => {
+    for (const [currentRole] of roleHomes) {
+      const decision = resolveProtectedRoute(false, null, currentRole, requiredRole);
+      if (currentRole === requiredRole) {
+        expect(decision).toEqual({ kind: 'allow' });
+      } else {
+        expect(decision).toEqual({
+          kind: 'redirect',
+          to: getRoleHomePath(currentRole),
+        });
+      }
+    }
+  });
+});
+
 describe('protected route decisions', () => {
   it('waits for session initialization before rendering or redirecting', () => {
     expect(resolveProtectedRoute(true, null, null, 'student')).toEqual({ kind: 'loading' });

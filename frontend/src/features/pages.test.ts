@@ -62,13 +62,14 @@ describe('CAMPUS pages', () => {
     expect(html).toContain(heading);
   });
  
-  it('renders coordinator organization information and event loading state', () => {
+  it('renders the organization assignment requirement for the coordinator workspace', () => {
     const html = renderPage(createElement(OrganizerPage));
 
     expect(html).toContain('Управляйте своими мероприятиями');
     expect(html).toContain('Организация не назначена. Обратитесь к администратору.');
-    expect(html).toContain('Загружаем доступные мероприятия');
-    expect(html).toContain('Создать мероприятие');
+    expect(html).toContain('До назначения недоступны управление мероприятиями');
+    expect(html).not.toContain('Загружаем доступные мероприятия');
+    expect(html).not.toContain('Создать мероприятие');
   });
 
   it('renders the curator dashboard with its loading state', () => {

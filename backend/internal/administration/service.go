@@ -11,18 +11,28 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/Quantum103/Hacss/backend/internal/auth"
 	"github.com/Quantum103/Hacss/backend/internal/events"
 )
 
-type Service struct {
-	repository Repository
+type passwordHasher interface {
+	HashPassword(password string) (string, error)
 }
 
-func NewService(repository Repository) (*Service, error) {
+type Service struct {
+	repository Repository
+	hasher     passwordHasher
+}
+
+func NewService(repository Repository, hashers ...passwordHasher) (*Service, error) {
 	if repository == nil {
 		return nil, events.NewAPIError(http.StatusInternalServerError, "internal_error", "Administration repository is required.", nil)
 	}
-	return &Service{repository: repository}, nil
+	var hasher passwordHasher = auth.Argon2idHasher{}
+	if len(hashers) > 0 && hashers[0] != nil {
+		hasher = hashers[0]
+	}
+	return &Service{repository: repository, hasher: hasher}, nil
 }
 
 func normalizeName(value string, maxRunes int, field string) (string, error) {
@@ -38,6 +48,10 @@ func normalizeName(value string, maxRunes int, field string) (string, error) {
 
 func (s *Service) ListPublicGroups(ctx context.Context) ([]GroupOption, error) {
 	return s.repository.ListPublicGroups(ctx)
+}
+
+func (s *Service) ListPublicCurators(ctx context.Context) ([]GroupOption, error) {
+	return s.repository.ListPublicCurators(ctx)
 }
 
 func (s *Service) ListOrganizations(ctx context.Context, actorID string) ([]Organization, error) {
@@ -82,6 +96,28 @@ func (s *Service) UpdateGroup(ctx context.Context, actorID, groupID, name string
 
 func (s *Service) ListCurators(ctx context.Context, actorID string) ([]Curator, error) {
 	return s.repository.ListCurators(ctx, actorID)
+}
+
+func (s *Service) CreateCurator(ctx context.Context, actorID, fullName, groupName, password string) (Curator, error) {
+	normalizedName, err := normalizeName(fullName, 120, "fullName")
+	if err != nil {
+		return Curator{}, err
+	}
+	normalizedGroupName, err := normalizeName(groupName, 120, "groupName")
+	if err != nil {
+		return Curator{}, err
+	}
+	passwordLength := utf8.RuneCountInString(password)
+	if passwordLength < 12 || passwordLength > 128 {
+		return Curator{}, events.NewAPIError(http.StatusUnprocessableEntity, "validation_error", "Request validation failed.", map[string]any{
+			"fields": map[string]string{"password": "Password must contain 12–128 characters."},
+		})
+	}
+	passwordHash, err := s.hasher.HashPassword(password)
+	if err != nil {
+		return Curator{}, fmt.Errorf("hash curator password: %w", err)
+	}
+	return s.repository.CreateCurator(ctx, actorID, normalizedName, normalizedGroupName, passwordHash)
 }
 
 func (s *Service) AssignCurator(ctx context.Context, actorID, groupID, curatorID string) (StudentGroup, error) {

@@ -7,6 +7,8 @@ import {
   getMyEventRegistration,
   listEventParticipants,
   listMyRegistrations,
+  markMyEventAttendance,
+  submitMyEventReview,
   registerForEvent,
 } from '@/features/registrations/api';
 
@@ -112,6 +114,50 @@ describe('student registration API', () => {
     expect(init.method).toBe('POST');
     expect(init.credentials).toBe('include');
     expect(new Headers(init.headers).get('X-CSRF-Token')).toBe('csrf-memory-token');
+  });
+
+  it('marks attendance with a protected POST request', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(response({ ...registration, attended: true }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const result = await markMyEventAttendance('event-1', 'csrf-memory-token');
+
+    expect(result.attended).toBe(true);
+    expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/v1/events/event-1/attendance/me');
+    const init = fetchMock.mock.calls[0]?.[1] as RequestInit;
+    expect(init.method).toBe('POST');
+    expect(init.credentials).toBe('include');
+    expect(new Headers(init.headers).get('X-CSRF-Token')).toBe('csrf-memory-token');
+  });
+
+  it('submits a private review while allowing optional text fields to be empty', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(response({ submitted: true }, undefined, 201));
+    vi.stubGlobal('fetch', fetchMock);
+    const input = {
+      rating: 4,
+      advantages: '',
+      disadvantages: 'Тихий звук',
+      wishes: '',
+    };
+
+    await expect(submitMyEventReview('event-1', input, 'csrf-memory-token')).resolves.toBeUndefined();
+
+    expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/v1/events/event-1/reviews/me');
+    const init = fetchMock.mock.calls[0]?.[1] as RequestInit;
+    expect(init.method).toBe('POST');
+    expect(JSON.parse(String(init.body))).toEqual(input);
+    expect(new Headers(init.headers).get('X-CSRF-Token')).toBe('csrf-memory-token');
+  });
+
+  it('does not send attendance or review requests without a CSRF token', async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(markMyEventAttendance('event-1', '')).rejects.toThrow('CSRF-токен отсутствует');
+    await expect(submitMyEventReview('event-1', {
+      rating: 5, advantages: '', disadvantages: '', wishes: '',
+    }, ' ')).rejects.toThrow('CSRF-токен отсутствует');
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it('does not send registration or cancellation requests without a CSRF token', async () => {

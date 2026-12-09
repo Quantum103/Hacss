@@ -203,8 +203,8 @@ describe('backend authentication errors', () => {
   it('explains invalid credentials and rate limiting', () => {
     expect(authErrorMessage(new ApiError(401, {
       code: 'invalid_credentials',
-      message: 'Email or password is incorrect.',
-    }))).toBe('Неверный email или пароль.');
+      message: 'Email or curator full name and password are incorrect.',
+    }))).toBe('Неверный email/ФИО куратора или пароль.');
     expect(authErrorMessage(new ApiError(429, {
       code: 'rate_limited',
       message: 'Too many authentication attempts.',

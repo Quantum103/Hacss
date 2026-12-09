@@ -1,9 +1,14 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { Link } from 'react-router';
-import { CalendarDays, MapPin } from 'lucide-react';
+import { CalendarDays, MapPin, Star } from 'lucide-react';
 import { ApiError } from '@/shared/api/errors';
 import type { RegistrationStatus, StudentRegistration } from '@/shared/types/common';
-import { cancelMyEventRegistration, listMyRegistrations } from '@/features/registrations/api';
+import {
+  cancelMyEventRegistration,
+  listMyRegistrations,
+  markMyEventAttendance,
+  submitMyEventReview,
+} from '@/features/registrations/api';
 import { formatEventDate, formatEventRange } from '@/features/events/date-utils';
 import { Badge } from '@/shared/ui/badge';
 import { Button } from '@/shared/ui/button';
@@ -42,6 +47,9 @@ function errorMessage(error: unknown): string {
   if (error instanceof ApiError) {
     if (error.code === 'registration_not_found') return 'Активная регистрация уже отсутствует. Обновите список.';
     if (error.code === 'event_not_available') return 'Отменить регистрацию больше нельзя: мероприятие уже началось.';
+    if (error.code === 'event_not_finished') return 'Подтвердить посещение можно только после окончания мероприятия.';
+    if (error.code === 'attendance_required') return 'Сначала подтвердите, что вы присутствовали на мероприятии.';
+    if (error.code === 'review_already_submitted') return 'Отзыв на это мероприятие уже сохранён.';
     if (error.code === 'csrf_failed') return 'Не удалось подтвердить отмену. Обновите сессию и повторите попытку.';
     return error.message;
   }
@@ -61,6 +69,151 @@ function RegistrationSkeleton() {
           </CardContent>
         </Card>
       ))}
+    </div>
+  );
+}
+
+type AttendanceFeedbackProps = {
+  registration: StudentRegistration;
+  csrfToken: string | null;
+  onChanged: () => void;
+};
+
+function AttendanceFeedback({ registration, csrfToken, onChanged }: AttendanceFeedbackProps) {
+  const [attendanceMarked, setAttendanceMarked] = useState(false);
+  const [markingAttendance, setMarkingAttendance] = useState(false);
+  const [attendanceError, setAttendanceError] = useState<string | null>(null);
+  const [rating, setRating] = useState(0);
+  const [advantages, setAdvantages] = useState('');
+  const [disadvantages, setDisadvantages] = useState('');
+  const [wishes, setWishes] = useState('');
+  const [savingReview, setSavingReview] = useState(false);
+  const [reviewError, setReviewError] = useState<string | null>(null);
+  const [reviewSubmitted, setReviewSubmitted] = useState(registration.reviewSubmitted);
+
+  const eventHasEnded = Date.parse(registration.event.endsAt) <= Date.now();
+  const attended = registration.attended || attendanceMarked;
+
+  useEffect(() => {
+    setReviewSubmitted(registration.reviewSubmitted);
+  }, [registration.reviewSubmitted]);
+
+  if (registration.status !== 'active' || !eventHasEnded) return null;
+
+  const confirmAttendance = async () => {
+    if (!csrfToken || markingAttendance) return;
+    setMarkingAttendance(true);
+    setAttendanceError(null);
+    try {
+      await markMyEventAttendance(registration.eventId, csrfToken);
+      setAttendanceMarked(true);
+      onChanged();
+    } catch (requestError) {
+      setAttendanceError(errorMessage(requestError));
+    } finally {
+      setMarkingAttendance(false);
+    }
+  };
+
+  const saveReview = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!csrfToken || savingReview || rating < 1 || rating > 5) return;
+    setSavingReview(true);
+    setReviewError(null);
+    try {
+      await submitMyEventReview(registration.eventId, {
+        rating,
+        advantages,
+        disadvantages,
+        wishes,
+      }, csrfToken);
+      setReviewSubmitted(true);
+      onChanged();
+    } catch (requestError) {
+      setReviewError(errorMessage(requestError));
+    } finally {
+      setSavingReview(false);
+    }
+  };
+
+  return (
+    <div className="mt-4 rounded-xl border border-border/70 bg-muted/20 p-4">
+      {!attended ? (
+        <div>
+          <p className="text-sm font-medium">Вы были на этом мероприятии?</p>
+          <p className="mt-1 text-xs text-muted-foreground">Подтвердите посещение, чтобы оставить отзыв.</p>
+          <Button type="button" size="sm" className="mt-3" onClick={() => void confirmAttendance()} disabled={!csrfToken || markingAttendance}>
+            {markingAttendance ? 'Сохраняем…' : 'Я присутствовал'}
+          </Button>
+          {attendanceError && <p className="mt-2 text-sm text-destructive" role="alert">{attendanceError}</p>}
+        </div>
+      ) : reviewSubmitted ? (
+        <p className="text-sm font-medium text-foreground" role="status">Посещение отмечено. Ваш отзыв сохранён.</p>
+      ) : (
+        <form className="space-y-4" onSubmit={(event) => void saveReview(event)}>
+          <div>
+            <p className="text-sm font-medium">Оцените мероприятие</p>
+            <div className="mt-2 flex items-center gap-1" role="group" aria-label="Оценка от 1 до 5 звёзд">
+              {[1, 2, 3, 4, 5].map((value) => (
+                <button
+                  key={value}
+                  type="button"
+                  className="rounded-md p-1 transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  onClick={() => setRating(value)}
+                  aria-label={value + ' из 5 звёзд'}
+                  aria-pressed={rating === value}
+                  disabled={savingReview}
+                >
+                  <Star className={'size-6 ' + (value <= rating ? 'fill-amber-400 text-amber-400' : 'text-muted-foreground')} aria-hidden="true" />
+                </button>
+              ))}
+              <span className="ml-2 text-xs text-muted-foreground">{rating > 0 ? rating + ' из 5' : 'Выберите оценку'}</span>
+            </div>
+          </div>
+
+          <label className="block text-sm font-medium">
+            Преимущества
+            <textarea
+              className="mt-1.5 min-h-20 w-full rounded-xl border border-input bg-background px-3 py-2 text-sm font-normal outline-none transition focus-visible:ring-2 focus-visible:ring-ring"
+              rows={3}
+              maxLength={5000}
+              placeholder="Что вам понравилось?"
+              value={advantages}
+              onChange={(event) => setAdvantages(event.target.value)}
+              disabled={savingReview}
+            />
+          </label>
+          <label className="block text-sm font-medium">
+            Минусы
+            <textarea
+              className="mt-1.5 min-h-20 w-full rounded-xl border border-input bg-background px-3 py-2 text-sm font-normal outline-none transition focus-visible:ring-2 focus-visible:ring-ring"
+              rows={3}
+              maxLength={5000}
+              placeholder="Что можно было бы улучшить?"
+              value={disadvantages}
+              onChange={(event) => setDisadvantages(event.target.value)}
+              disabled={savingReview}
+            />
+          </label>
+          <label className="block text-sm font-medium">
+            Пожелания
+            <textarea
+              className="mt-1.5 min-h-20 w-full rounded-xl border border-input bg-background px-3 py-2 text-sm font-normal outline-none transition focus-visible:ring-2 focus-visible:ring-ring"
+              rows={3}
+              maxLength={5000}
+              placeholder="Ваши идеи и пожелания"
+              value={wishes}
+              onChange={(event) => setWishes(event.target.value)}
+              disabled={savingReview}
+            />
+          </label>
+          <p className="text-xs text-muted-foreground">Текстовые поля необязательны. Можно оставить их пустыми и отправить только оценку.</p>
+          {reviewError && <p className="text-sm text-destructive" role="alert">{reviewError}</p>}
+          <Button type="submit" size="sm" disabled={!csrfToken || savingReview || rating === 0}>
+            {savingReview ? 'Сохраняем отзыв…' : 'Отправить отзыв'}
+          </Button>
+        </form>
+      )}
     </div>
   );
 }
@@ -230,6 +383,11 @@ export function StudentPage() {
                           <span>Дата регистрации: {formatEventDate(registration.createdAt)}</span>
                           {registration.cancelledAt && <span>Отменена: {formatEventDate(registration.cancelledAt)}</span>}
                         </div>
+                        <AttendanceFeedback
+                          registration={registration}
+                          csrfToken={csrfToken}
+                          onChanged={() => setReload((value) => value + 1)}
+                        />
                       </div>
                       {registration.status === 'active' && (
                         <Button size="sm" variant="outline" className="shrink-0" onClick={() => { setSelected(registration); setCancelError(null); }}>

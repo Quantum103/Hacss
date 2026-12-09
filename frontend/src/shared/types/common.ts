@@ -58,6 +58,7 @@ export type Registration = {
   createdAt: string;
   updatedAt: string;
   cancelledAt: string | null;
+  attended?: boolean;
 };
 
 export type RegisteredEventSummary = Pick<
@@ -66,6 +67,8 @@ export type RegisteredEventSummary = Pick<
 >;
 
 export type StudentRegistration = Registration & {
+  attended: boolean;
+  reviewSubmitted: boolean;
   event: RegisteredEventSummary;
 };
 

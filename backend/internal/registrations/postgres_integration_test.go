@@ -29,13 +29,13 @@ import (
 )
 
 type registrationFixture struct {
-	pool	*pgxpool.Pool
-	adminID	string
-	organizerID	string
-	otherOrganizerID	string
-	unassignedOrganizerID	string
-	studentID	string
-	otherStudentID	string
+	pool                  *pgxpool.Pool
+	adminID               string
+	organizerID           string
+	otherOrganizerID      string
+	unassignedOrganizerID string
+	studentID             string
+	otherStudentID        string
 }
 
 func newRegistrationFixture(t *testing.T) *registrationFixture {
@@ -109,6 +109,8 @@ func newRegistrationFixture(t *testing.T) *registrationFixture {
 	applyMigration("000001_initial_schema.up.sql")
 	applyMigration("000002_add_student_group.up.sql")
 	applyMigration("000003_add_role_foundation.up.sql")
+	applyMigration("000004_curator_accounts.up.sql")
+	applyMigration("000005_event_attendance_reviews.up.sql")
 
 	f := &registrationFixture{pool: pool}
 	f.adminID = f.addUser(t, "Admin", "admin@example.test", "admin", "")

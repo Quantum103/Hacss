@@ -108,8 +108,11 @@ export type AdminStudentGroup = {
   updatedAt: string;
 };
 
-export type AdminCurator = AdminGroupCurator & {
-  assignedGroupCount: number;
+export type AdminCurator = {
+  id: string;
+  fullName: string;
+  groupName: string;
+  studentCount: number;
   createdAt: string;
 };
 
@@ -208,6 +211,28 @@ export async function updateAdminGroup(
     },
   );
   if (!response?.data) throw new Error('Сервер не вернул обновлённую группу.');
+  return response.data;
+}
+
+export async function createAdminCurator(
+  fullName: string,
+  groupName: string,
+  password: string,
+  csrfToken: string,
+): Promise<AdminCurator> {
+  const token = requireAdminCsrfToken(csrfToken);
+  const normalizedName = normalizeAdminName(fullName, 120, 'ФИО куратора');
+  const normalizedGroupName = normalizeAdminName(groupName, 120, 'учебной группы');
+  const passwordLength = Array.from(password).length;
+  if (passwordLength < 12 || passwordLength > 128) {
+    throw new Error('Пароль должен содержать от 12 до 128 символов.');
+  }
+  const response = await apiRequest<AdminCurator>('/admin/curators', {
+    method: 'POST',
+    body: { fullName: normalizedName, groupName: normalizedGroupName, password },
+    csrfToken: token,
+  });
+  if (!response?.data?.id) throw new Error('Сервер не вернул созданную учётную запись куратора.');
   return response.data;
 }
 

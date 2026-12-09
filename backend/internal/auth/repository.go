@@ -36,7 +36,14 @@ func (r *PostgresRepository) CreateStudentWithSession(ctx context.Context, fullN
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	var groupID, canonicalGroup string
-	err = tx.QueryRow(ctx, "SELECT id::text,name FROM student_groups WHERE lower(name)=lower($1)", group).Scan(&groupID, &canonicalGroup)
+	err = tx.QueryRow(ctx,
+		"SELECT g.id::text,g.name FROM student_groups g "+
+			"JOIN curator_group_assignments a ON a.student_group_id=g.id "+
+			"JOIN users c ON c.id=a.curator_id AND c.role='curator' "+
+			"WHERE lower(g.name)=lower($1) "+
+			"FOR SHARE OF g, a, c",
+		group,
+	).Scan(&groupID, &canonicalGroup)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return User{}, ErrStudentGroupNotFound
 	}
@@ -66,7 +73,9 @@ func (r *PostgresRepository) CreateStudentWithSession(ctx context.Context, fullN
 
 func (r *PostgresRepository) FindUserByEmail(ctx context.Context, email string) (UserRecord, error) {
 	var record UserRecord
-	query := "SELECT id::text,email,full_name,student_group,student_group_id::text,organization_id::text,role,created_at,password_hash FROM users WHERE email=$1"
+	query := "SELECT id::text,CASE WHEN role='curator' AND email LIKE '%@campus.invalid' THEN '' ELSE email END,full_name,student_group,student_group_id::text,organization_id::text,role,created_at,password_hash " +
+		"FROM users WHERE lower(email)=lower($1) OR (role='curator' AND lower(full_name)=lower($1)) " +
+		"ORDER BY CASE WHEN role='curator' AND lower(full_name)=lower($1) THEN 0 ELSE 1 END LIMIT 1"
 	err := r.pool.QueryRow(ctx, query, email).Scan(
 		&record.ID, &record.Email, &record.FullName, &record.Group, &record.GroupID, &record.OrganizationID,
 		&record.Role, &record.CreatedAt, &record.PasswordHash,
@@ -88,7 +97,7 @@ func (r *PostgresRepository) CreateSession(ctx context.Context, userID string, s
 }
 func (r *PostgresRepository) FindActiveSession(ctx context.Context, tokenHash []byte) (SessionRecord, error) {
 	var result SessionRecord
-	query := "SELECT s.id::text,s.csrf_token_hash,u.id::text,u.email,u.full_name,u.student_group," +
+	query := "SELECT s.id::text,s.csrf_token_hash,u.id::text,CASE WHEN u.role='curator' AND u.email LIKE '%@campus.invalid' THEN '' ELSE u.email END,u.full_name,u.student_group," +
 		"u.student_group_id::text,u.organization_id::text,u.role,u.created_at " +
 		"FROM sessions s JOIN users u ON u.id=s.user_id " +
 		"WHERE s.token_hash=$1 AND s.revoked_at IS NULL AND s.expires_at>clock_timestamp()"

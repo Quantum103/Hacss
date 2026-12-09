@@ -1,7 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import {
   Building2,
-  GraduationCap,
   LoaderCircle,
   Pencil,
   RefreshCw,
@@ -13,21 +12,16 @@ import {
 } from 'lucide-react';
 import { useOptionalAuth } from '@/app/providers/auth-provider';
 import {
-  assignAdminGroupCurator,
   assignAdminOrganizerOrganization,
-  createAdminGroup,
+  createAdminCurator,
   createAdminOrganization,
   listAdminCurators,
-  listAdminGroups,
   listAdminOrganizers,
   listAdminOrganizations,
-  removeAdminGroupCurator,
-  updateAdminGroup,
   updateAdminOrganization,
   type AdminCurator,
   type AdminOrganizer,
   type AdminOrganization,
-  type AdminStudentGroup,
 } from '@/features/admin/api';
 import { ApiError } from '@/shared/api/errors';
 import { Badge } from '@/shared/ui/badge';
@@ -51,25 +45,12 @@ function getErrorMessage(error: unknown): string {
     if (error.code === 'organization_not_found') return 'Организация не найдена. Обновите список.';
     if (error.code === 'group_not_found') return 'Учебная группа не найдена. Обновите список.';
     if (error.code === 'curator_not_found') return 'Куратор не найден. Обновите список.';
+    if (error.code === 'curator_already_exists') return 'Куратор с таким ФИО уже существует.';
+    if (error.code === 'curator_group_conflict') return 'Группа с таким названием уже закреплена за другим куратором.';
     if (error.code === 'organizer_not_found') return 'Организатор не найден. Обновите список.';
     return error.message;
   }
   return error instanceof Error ? error.message : 'Не удалось выполнить операцию.';
-}
-
-function adjustCuratorGroupCount(
-  curators: AdminCurator[],
-  previousId: string | null,
-  nextId: string | null,
-): AdminCurator[] {
-  if (previousId === nextId) return curators;
-  return curators.map((curator) => ({
-    ...curator,
-    assignedGroupCount: Math.max(
-      0,
-      curator.assignedGroupCount + (curator.id === nextId ? 1 : 0) - (curator.id === previousId ? 1 : 0),
-    ),
-  }));
 }
 
 function adjustOrganizationOrganizerCount(
@@ -92,7 +73,6 @@ export function AdminManagementPanel() {
   const canManage = canManageAdminDictionaries(auth?.role);
   const csrfToken = auth?.csrfToken?.trim() || null;
   const [organizations, setOrganizations] = useState<AdminOrganization[]>([]);
-  const [groups, setGroups] = useState<AdminStudentGroup[]>([]);
   const [curators, setCurators] = useState<AdminCurator[]>([]);
   const [organizers, setOrganizers] = useState<AdminOrganizer[]>([]);
   const [loading, setLoading] = useState(true);
@@ -104,9 +84,9 @@ export function AdminManagementPanel() {
   const [newOrganizationName, setNewOrganizationName] = useState('');
   const [editingOrganizationId, setEditingOrganizationId] = useState<string | null>(null);
   const [organizationDraft, setOrganizationDraft] = useState('');
-  const [newGroupName, setNewGroupName] = useState('');
-  const [editingGroupId, setEditingGroupId] = useState<string | null>(null);
-  const [groupDraft, setGroupDraft] = useState('');
+  const [newCuratorFullName, setNewCuratorFullName] = useState('');
+  const [newCuratorGroupName, setNewCuratorGroupName] = useState('');
+  const [newCuratorPassword, setNewCuratorPassword] = useState('');
 
   useEffect(() => {
     if (!canManage) return undefined;
@@ -115,13 +95,11 @@ export function AdminManagementPanel() {
     setLoadError(null);
     void Promise.all([
       listAdminOrganizations(controller.signal),
-      listAdminGroups(controller.signal),
       listAdminCurators(controller.signal),
       listAdminOrganizers(controller.signal),
-    ]).then(([nextOrganizations, nextGroups, nextCurators, nextOrganizers]) => {
+    ]).then(([nextOrganizations, nextCurators, nextOrganizers]) => {
       if (controller.signal.aborted) return;
       setOrganizations(nextOrganizations);
-      setGroups(nextGroups);
       setCurators(nextCurators);
       setOrganizers(nextOrganizers);
     }).catch((requestError: unknown) => {
@@ -195,86 +173,34 @@ export function AdminManagementPanel() {
     }
   };
 
-  const createGroup = async (event: FormEvent<HTMLFormElement>) => {
+  const createCurator = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const token = requireCsrfToken();
     if (!token) return;
-    if (!newGroupName.trim()) {
-      setError('Введите название учебной группы.');
+    const fullName = newCuratorFullName.trim();
+    if (!fullName || fullName.length > 120) {
+      setError('Введите ФИО куратора длиной от 1 до 120 символов.');
       return;
     }
-    if (newGroupName.trim().length > 64) {
-      setError('Название учебной группы не должно превышать 64 символа.');
+    const groupName = newCuratorGroupName.trim();
+    if (!groupName || groupName.length > 120) {
+      setError('Введите название учебной группы длиной от 1 до 120 символов.');
       return;
     }
-    setBusyAction('group:create');
+    if (newCuratorPassword.length < 12 || newCuratorPassword.length > 128) {
+      setError('Пароль должен содержать от 12 до 128 символов.');
+      return;
+    }
+    setBusyAction('curator:create');
     setError(null);
     setNotice(null);
     try {
-      const created = await createAdminGroup(newGroupName, token);
-      setGroups((current) => [...current, created].sort((a, b) => a.name.localeCompare(b.name, 'ru')));
-      setNewGroupName('');
-      setNotice('Учебная группа создана.');
-    } catch (requestError) {
-      setError(getErrorMessage(requestError));
-    } finally {
-      setBusyAction(null);
-    }
-  };
-
-  const renameGroup = async (event: FormEvent<HTMLFormElement>, groupId: string) => {
-    event.preventDefault();
-    const token = requireCsrfToken();
-    if (!token) return;
-    if (!groupDraft.trim()) {
-      setError('Введите название учебной группы.');
-      return;
-    }
-    if (groupDraft.trim().length > 64) {
-      setError('Название учебной группы не должно превышать 64 символа.');
-      return;
-    }
-    setBusyAction('group:update:' + groupId);
-    setError(null);
-    setNotice(null);
-    try {
-      const updated = await updateAdminGroup(groupId, groupDraft, token);
-      setGroups((current) => current.map((item) => item.id === groupId ? updated : item));
-      setEditingGroupId(null);
-      setGroupDraft('');
-      setNotice('Название учебной группы обновлено.');
-    } catch (requestError) {
-      setError(getErrorMessage(requestError));
-    } finally {
-      setBusyAction(null);
-    }
-  };
-
-  const changeGroupCurator = async (group: AdminStudentGroup, curatorId: string) => {
-    const token = requireCsrfToken();
-    if (!token) return;
-    const previousCuratorId = group.curator?.id ?? null;
-    const nextCuratorId = curatorId || null;
-    if (previousCuratorId === nextCuratorId) return;
-    setBusyAction('group:curator:' + group.id);
-    setError(null);
-    setNotice(null);
-    try {
-      if (nextCuratorId) {
-        const updated = await assignAdminGroupCurator(group.id, nextCuratorId, token);
-        setGroups((current) => current.map((item) => item.id === group.id ? updated : item));
-        setCurators((current) => adjustCuratorGroupCount(
-          current,
-          previousCuratorId,
-          updated.curator?.id ?? nextCuratorId,
-        ));
-        setNotice(previousCuratorId ? 'Куратор группы заменён.' : 'Куратор назначен группе.');
-      } else {
-        await removeAdminGroupCurator(group.id, token);
-        setGroups((current) => current.map((item) => item.id === group.id ? { ...item, curator: null } : item));
-        setCurators((current) => adjustCuratorGroupCount(current, previousCuratorId, null));
-        setNotice('Назначение куратора снято.');
-      }
+      const created = await createAdminCurator(fullName, groupName, newCuratorPassword, token);
+      setCurators((current) => [...current, created].sort((a, b) => a.fullName.localeCompare(b.fullName, 'ru')));
+      setNewCuratorFullName('');
+      setNewCuratorGroupName('');
+      setNewCuratorPassword('');
+      setNotice('Куратор создан, учебная группа закреплена за ним. Передайте ему ФИО и пароль для входа.');
     } catch (requestError) {
       setError(getErrorMessage(requestError));
     } finally {
@@ -326,7 +252,7 @@ export function AdminManagementPanel() {
           </Badge>
           <h2 id="admin-management-heading" className="text-2xl font-semibold tracking-tight">Управление справочниками</h2>
           <p className="mt-1 max-w-3xl text-sm leading-6 text-muted-foreground">
-            Организации, учебные группы, кураторы и привязки организаторов. Изменения сохраняются на сервере.
+            Организации, учётные записи кураторов и привязки организаторов. Изменения сохраняются на сервере.
           </p>
         </div>
         <Button type="button" size="sm" variant="outline" onClick={() => setReload((value) => value + 1)} disabled={loading || busyAction !== null}>
@@ -405,91 +331,43 @@ export function AdminManagementPanel() {
           <Card className="border-border/70 shadow-soft">
             <CardHeader className="pb-3">
               <div className="flex items-center justify-between gap-3">
-                <CardTitle className="flex items-center gap-2 text-lg"><GraduationCap className="size-5 text-primary" aria-hidden="true" /> Учебные группы</CardTitle>
-                <Badge variant="secondary">{groups.length}</Badge>
-              </div>
-              <CardDescription>Количество студентов и действующее назначение куратора.</CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <form className="flex flex-col gap-2 sm:flex-row" onSubmit={(event) => void createGroup(event)}>
-                <Input aria-label="Название новой учебной группы" placeholder="Например, ИС-21" maxLength={64} value={newGroupName} onChange={(event) => setNewGroupName(event.target.value)} />
-                <Button type="submit" className="shrink-0" disabled={busyAction !== null || !csrfToken || !newGroupName.trim()}>
-                  {busyAction === 'group:create' ? <LoaderCircle className="mr-2 size-4 animate-spin" /> : <GraduationCap className="mr-2 size-4" />}
-                  Создать
-                </Button>
-              </form>
-
-              {groups.length === 0 ? (
-                <EmptyState title="Учебных групп пока нет" description="Создайте группу, чтобы назначить ей куратора." />
-              ) : (
-                <div className="space-y-2">
-                  {groups.map((group) => (
-                    <div key={group.id} className="rounded-xl border border-border/70 p-3">
-                      {editingGroupId === group.id ? (
-                        <form className="flex flex-col gap-2 sm:flex-row" onSubmit={(event) => void renameGroup(event, group.id)}>
-                          <Input aria-label="Новое название учебной группы" maxLength={64} autoFocus value={groupDraft} onChange={(event) => setGroupDraft(event.target.value)} />
-                          <div className="flex gap-2">
-                            <Button type="submit" size="sm" disabled={busyAction !== null || !csrfToken || !groupDraft.trim()}>
-                              {busyAction === 'group:update:' + group.id ? <LoaderCircle className="size-4 animate-spin" /> : <Save className="size-4" />}
-                              <span className="sr-only">Сохранить</span>
-                            </Button>
-                            <Button type="button" size="sm" variant="ghost" onClick={() => { setEditingGroupId(null); setGroupDraft(''); }} disabled={busyAction !== null}>
-                              <X className="size-4" /><span className="sr-only">Отмена</span>
-                            </Button>
-                          </div>
-                        </form>
-                      ) : (
-                        <>
-                          <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
-                            <div className="min-w-0">
-                              <p className="break-words text-sm font-semibold">{group.name}</p>
-                              <p className="mt-1 text-xs text-muted-foreground">Студентов: {group.studentCount}</p>
-                            </div>
-                            <Button type="button" size="sm" variant="outline" onClick={() => { setEditingGroupId(group.id); setGroupDraft(group.name); }} disabled={busyAction !== null}>
-                              <Pencil className="mr-2 size-3.5" /> Переименовать
-                            </Button>
-                          </div>
-                          <div className="mt-3 grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
-                            <label className="min-w-0">
-                              <span className="mb-1 block text-xs font-medium text-muted-foreground">Куратор: {group.curator?.fullName ?? 'не назначен'}</span>
-                              <select
-                                className={selectClassName}
-                                aria-label={'Куратор группы ' + group.name}
-                                value={group.curator?.id ?? ''}
-                                disabled={busyAction !== null || !csrfToken || curators.length === 0}
-                                onChange={(event) => void changeGroupCurator(group, event.target.value)}
-                              >
-                                <option value="">Без куратора</option>
-                                {curators.map((curator) => <option key={curator.id} value={curator.id}>{curator.fullName} · {curator.email}</option>)}
-                              </select>
-                            </label>
-                            {group.curator && (
-                              <Button type="button" size="sm" variant="outline" onClick={() => void changeGroupCurator(group, '')} disabled={busyAction !== null || !csrfToken}>
-                                Снять назначение
-                              </Button>
-                            )}
-                          </div>
-                          {curators.length === 0 && <p className="mt-2 text-xs text-muted-foreground">В системе пока нет кураторов.</p>}
-                        </>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              )}
-            </CardContent>
-          </Card>
-
-          <Card className="border-border/70 shadow-soft">
-            <CardHeader className="pb-3">
-              <div className="flex items-center justify-between gap-3">
                 <CardTitle className="flex items-center gap-2 text-lg"><ShieldCheck className="size-5 text-primary" aria-hidden="true" /> Кураторы</CardTitle>
                 <Badge variant="secondary">{curators.length}</Badge>
               </div>
-              <CardDescription>Число учебных групп, закреплённых за каждым куратором.</CardDescription>
+              <CardDescription>ФИО, пароль для входа и учебная группа, которую администратор закрепляет за куратором.</CardDescription>
             </CardHeader>
-            <CardContent>
+            <CardContent className="space-y-4">
+              <form className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_auto]" onSubmit={(event) => void createCurator(event)}>
+                <Input
+                  aria-label="ФИО нового куратора"
+                  placeholder="ФИО куратора"
+                  maxLength={120}
+                  value={newCuratorFullName}
+                  onChange={(event) => setNewCuratorFullName(event.target.value)}
+                />
+                <Input
+                  aria-label="Название группы нового куратора"
+                  placeholder="Название группы, например ИС-21"
+                  maxLength={120}
+                  value={newCuratorGroupName}
+                  onChange={(event) => setNewCuratorGroupName(event.target.value)}
+                />
+                <Input
+                  aria-label="Пароль нового куратора"
+                  type="password"
+                  autoComplete="new-password"
+                  placeholder="Пароль от 12 символов"
+                  maxLength={128}
+                  value={newCuratorPassword}
+                  onChange={(event) => setNewCuratorPassword(event.target.value)}
+                />
+                <Button type="submit" className="shrink-0" disabled={busyAction !== null || !csrfToken || !newCuratorFullName.trim() || !newCuratorGroupName.trim() || newCuratorPassword.length < 12}>
+                  {busyAction === 'curator:create' ? <LoaderCircle className="mr-2 size-4 animate-spin" /> : <UserRound className="mr-2 size-4" />}
+                  Добавить
+                </Button>
+              </form>
               {curators.length === 0 ? (
-                <EmptyState title="Кураторов пока нет" description="После назначения роли куратора пользователь появится в этом списке." />
+                <EmptyState title="Кураторов пока нет" description="Добавьте учётную запись и задайте куратору пароль для входа." />
               ) : (
                 <div className="space-y-2">
                   {curators.map((curator) => (
@@ -498,10 +376,10 @@ export function AdminManagementPanel() {
                         <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary"><UserRound className="size-4" aria-hidden="true" /></span>
                         <div className="min-w-0">
                           <p className="break-words text-sm font-semibold">{curator.fullName}</p>
-                          <p className="break-all text-xs text-muted-foreground">{curator.email}</p>
+                          <p className="mt-1 text-xs text-muted-foreground">Группа: {curator.groupName || 'не назначена'}</p>
                         </div>
                       </div>
-                      <Badge variant="secondary">{curator.assignedGroupCount} групп</Badge>
+                      <Badge variant="secondary">{curator.studentCount} студентов</Badge>
                     </div>
                   ))}
                 </div>

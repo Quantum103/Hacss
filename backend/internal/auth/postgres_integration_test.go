@@ -80,7 +80,21 @@ func TestPostgresAuthIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	applyMigration("000003_add_role_foundation.up.sql")
-	if _, err := pool.Exec(ctx, "INSERT INTO student_groups (name) VALUES ('CS-01'),('CS-02'),('CS-03')"); err != nil {
+	if _, err := pool.Exec(ctx, "INSERT INTO student_groups (name) VALUES ('CS-01'),('CS-02'),('CS-03'),('CS-04')"); err != nil {
+		t.Fatal(err)
+	}
+	var groupAdminID, groupCuratorID string
+	if err := pool.QueryRow(ctx, "INSERT INTO users (full_name,email,password_hash,role) VALUES ('Group Test Admin','group-admin@example.edu','test-hash','admin') RETURNING id::text").Scan(&groupAdminID); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(ctx, "INSERT INTO users (full_name,email,password_hash,role) VALUES ('Group Test Curator','group-curator@example.edu','test-hash','curator') RETURNING id::text").Scan(&groupCuratorID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx,
+		"INSERT INTO curator_group_assignments (curator_id,student_group_id,assigned_by_admin_id) "+
+			"SELECT $1,id,$2 FROM student_groups WHERE name IN ('CS-01','CS-02','CS-03')",
+		groupCuratorID, groupAdminID,
+	); err != nil {
 		t.Fatal(err)
 	}
 
@@ -110,6 +124,9 @@ func TestPostgresAuthIntegration(t *testing.T) {
 
 	if _, err := service.Register(ctx, RegisterInput{FullName: "Unlisted Student", Group: "UNKNOWN-99", Email: "unknown-group@example.edu", Password: "long-enough-password"}); !errors.Is(err, ErrStudentGroupNotFound) {
 		t.Fatalf("registration must reject a group not created by an administrator: %v", err)
+	}
+	if _, err := service.Register(ctx, RegisterInput{FullName: "Unassigned Student", Group: "CS-04", Email: "unassigned-group@example.edu", Password: "long-enough-password"}); !errors.Is(err, ErrStudentGroupNotFound) {
+		t.Fatalf("registration must reject an existing group without an assigned curator: %v", err)
 	}
 
 	var wg sync.WaitGroup
@@ -147,6 +164,16 @@ func TestPostgresAuthIntegration(t *testing.T) {
 	}
 	if registration.User.GroupID == nil || registration.User.OrganizationID != nil {
 		t.Fatalf("student group/organization identifiers were not persisted correctly: %+v", registration.User)
+	}
+	var registeredCuratorID string
+	if err := pool.QueryRow(ctx,
+		"SELECT a.curator_id::text FROM users s JOIN curator_group_assignments a ON a.student_group_id=s.student_group_id WHERE s.id=$1 AND s.role='student'",
+		registration.User.ID,
+	).Scan(&registeredCuratorID); err != nil {
+		t.Fatalf("registered student must resolve to the curator assigned to the entered group: %v", err)
+	}
+	if registeredCuratorID != groupCuratorID {
+		t.Fatalf("student was linked to the wrong curator: got %s want %s", registeredCuratorID, groupCuratorID)
 	}
 	tokenHash := hashToken(registration.Token)
 	var storedHash []byte
@@ -219,6 +246,9 @@ func TestPostgresAuthIntegration(t *testing.T) {
 		t.Fatalf("unexpected privileged account values: role=%s group=%v", organizerRole, organizerGroup)
 	}
 	if _, err := pool.Exec(ctx, "DELETE FROM users WHERE email='curator@example.edu'"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, "DELETE FROM users WHERE email='group-curator@example.edu'"); err != nil {
 		t.Fatal(err)
 	}
 

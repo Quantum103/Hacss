@@ -25,13 +25,13 @@ func NewPostgresRepository(pool *pgxpool.Pool) (*PostgresRepository, error) {
 	return &PostgresRepository{pool: pool}, nil
 }
 
-const registrationColumns = "id::text, event_id::text, status, created_at, updated_at, cancelled_at"
+const registrationColumns = "id::text, event_id::text, status, created_at, updated_at, cancelled_at, attended"
 
 func scanRegistration(row interface{ Scan(...any) error }) (Registration, error) {
 	var item Registration
 	err := row.Scan(
 		&item.ID, &item.EventID, &item.Status,
-		&item.CreatedAt, &item.UpdatedAt, &item.CancelledAt,
+		&item.CreatedAt, &item.UpdatedAt, &item.CancelledAt, &item.Attended,
 	)
 	return item, err
 }
@@ -103,6 +103,90 @@ func (r *PostgresRepository) Register(ctx context.Context, eventID, studentID st
 		return Registration{}, fmt.Errorf("commit registration transaction: %w", err)
 	}
 	return item, nil
+}
+
+func (r *PostgresRepository) MarkAttended(ctx context.Context, eventID, studentID string) (Registration, error) {
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return Registration{}, fmt.Errorf("begin attendance transaction: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var eventStatus string
+	var endsAt time.Time
+	err = tx.QueryRow(ctx,
+		"SELECT status,ends_at FROM events WHERE id=$1 FOR SHARE",
+		eventID,
+	).Scan(&eventStatus, &endsAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Registration{}, events.NewAPIError(http.StatusNotFound, "not_found", "The requested event was not found.", nil)
+	}
+	if err != nil {
+		return Registration{}, fmt.Errorf("read event before marking attendance: %w", err)
+	}
+	var databaseNow time.Time
+	if err := tx.QueryRow(ctx, "SELECT clock_timestamp()").Scan(&databaseNow); err != nil {
+		return Registration{}, fmt.Errorf("read database clock for attendance: %w", err)
+	}
+	if eventStatus != "approved" || endsAt.After(databaseNow) {
+		return Registration{}, events.NewAPIError(http.StatusConflict, "event_not_finished", "Attendance can be confirmed only after an approved event has finished.", nil)
+	}
+
+	item, err := scanRegistration(tx.QueryRow(ctx,
+		"UPDATE registrations SET attended=TRUE,updated_at=clock_timestamp() "+
+			"WHERE event_id=$1 AND student_id=$2 AND status='active' RETURNING "+registrationColumns,
+		eventID, studentID,
+	))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Registration{}, events.NewAPIError(http.StatusNotFound, "registration_not_found", "An active registration for this event was not found.", nil)
+	}
+	if err != nil {
+		return Registration{}, fmt.Errorf("mark student attendance: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return Registration{}, fmt.Errorf("commit attendance transaction: %w", err)
+	}
+	return item, nil
+}
+
+func (r *PostgresRepository) SubmitReview(ctx context.Context, eventID, studentID string, input ReviewInput) error {
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin event review transaction: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var registrationID string
+	err = tx.QueryRow(ctx,
+		"SELECT r.id::text FROM registrations r "+
+			"JOIN events e ON e.id=r.event_id "+
+			"WHERE r.event_id=$1 AND r.student_id=$2 AND r.status='active' "+
+				"AND r.attended=TRUE AND e.status='approved' AND e.ends_at<=clock_timestamp() "+
+			"FOR UPDATE OF r",
+		eventID, studentID,
+	).Scan(&registrationID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return events.NewAPIError(http.StatusConflict, "attendance_required", "Confirm attendance before submitting an event review.", nil)
+	}
+	if err != nil {
+		return fmt.Errorf("verify student attendance before review: %w", err)
+	}
+
+	_, err = tx.Exec(ctx,
+		"INSERT INTO event_reviews (registration_id,rating,advantages,disadvantages,wishes) VALUES ($1,$2,$3,$4,$5)",
+		registrationID, input.Rating, input.Advantages, input.Disadvantages, input.Wishes,
+	)
+	if err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "event_reviews_registration_unique" {
+			return events.NewAPIError(http.StatusConflict, "review_already_submitted", "A review has already been submitted for this event.", nil)
+		}
+		return fmt.Errorf("save event review: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit event review transaction: %w", err)
+	}
+	return nil
 }
 
 func (r *PostgresRepository) Cancel(ctx context.Context, eventID, studentID string) (Registration, error) {
@@ -187,8 +271,9 @@ func (r *PostgresRepository) ListMine(ctx context.Context, studentID string, fil
 	offsetArg := len(args) + 2
 	args = append(args, filter.PageSize, int64(filter.Page-1)*int64(filter.PageSize))
 	query := "SELECT " +
-		"r.id::text, r.event_id::text, r.status, r.created_at, r.updated_at, r.cancelled_at, " +
-		"e.id::text, e.title, e.starts_at, e.ends_at, e.location, e.status " +
+		"r.id::text, r.event_id::text, r.status, r.created_at, r.updated_at, r.cancelled_at, r.attended, " +
+		"e.id::text, e.title, e.starts_at, e.ends_at, e.location, e.status, " +
+		"EXISTS(SELECT 1 FROM event_reviews er WHERE er.registration_id=r.id) " +
 		"FROM registrations r JOIN events e ON e.id=r.event_id WHERE " + whereSQL +
 		fmt.Sprintf(" ORDER BY r.created_at %s, r.id %s LIMIT $%d OFFSET $%d", order, order, limitArg, offsetArg)
 	rows, err := r.pool.Query(ctx, query, args...)
@@ -203,8 +288,9 @@ func (r *PostgresRepository) ListMine(ctx context.Context, studentID string, fil
 		if err := rows.Scan(
 			&item.Registration.ID, &item.Registration.EventID, &item.Registration.Status,
 			&item.Registration.CreatedAt, &item.Registration.UpdatedAt, &item.Registration.CancelledAt,
+			&item.Registration.Attended,
 			&item.Event.ID, &item.Event.Title, &item.Event.StartsAt, &item.Event.EndsAt,
-			&item.Event.Location, &item.Event.Status,
+			&item.Event.Location, &item.Event.Status, &item.ReviewSubmitted,
 		); err != nil {
 			return nil, 0, fmt.Errorf("scan student's registration: %w", err)
 		}

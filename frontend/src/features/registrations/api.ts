@@ -86,6 +86,36 @@ export async function cancelMyEventRegistration(eventID: string, csrfToken: stri
   return response.data;
 }
 
+export type EventReviewInput = {
+  rating: number;
+  advantages: string;
+  disadvantages: string;
+  wishes: string;
+};
+
+export async function markMyEventAttendance(eventID: string, csrfToken: string): Promise<Registration> {
+  const token = requireCsrfToken(csrfToken);
+  const response = await apiRequest<Registration>(
+    '/events/' + encodeURIComponent(eventID) + '/attendance/me',
+    { method: 'POST', csrfToken: token },
+  );
+  if (!response?.data?.attended) throw new Error('Сервер не подтвердил посещение мероприятия.');
+  return response.data;
+}
+
+export async function submitMyEventReview(
+  eventID: string,
+  input: EventReviewInput,
+  csrfToken: string,
+): Promise<void> {
+  const token = requireCsrfToken(csrfToken);
+  const response = await apiRequest<{ submitted: boolean }>(
+    '/events/' + encodeURIComponent(eventID) + '/reviews/me',
+    { method: 'POST', body: input, csrfToken: token },
+  );
+  if (!response?.data?.submitted) throw new Error('Сервер не подтвердил сохранение отзыва.');
+}
+
 export async function listMyRegistrations(
   filters: RegistrationListFilters = {},
   signal?: AbortSignal,

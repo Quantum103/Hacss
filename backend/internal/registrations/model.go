@@ -30,6 +30,14 @@ type Registration struct {
 	CreatedAt   time.Time
 	UpdatedAt   time.Time
 	CancelledAt *time.Time
+	Attended    bool
+}
+
+type ReviewInput struct {
+	Rating        int
+	Advantages    string
+	Disadvantages string
+	Wishes        string
 }
 
 type EventSummary struct {
@@ -42,8 +50,9 @@ type EventSummary struct {
 }
 
 type MyRegistration struct {
-	Registration Registration
-	Event        EventSummary
+	Registration   Registration
+	Event          EventSummary
+	ReviewSubmitted bool
 }
 
 type Student struct {
