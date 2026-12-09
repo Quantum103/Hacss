@@ -56,7 +56,7 @@ users 1 ───── N moderation_logs           (actor_user_id)
 | created_at | timestamptz | Нет | default now() |
 | updated_at | timestamptz | Нет | default now() |
 
-Ограничения: PK(id); UNIQUE(email); email = lower(btrim(email)); full_name длиной 1–120 символов; role входит в фиксированный набор; student_group, если задана, имеет длину 1–64 символа после trim. Новые student обязаны передавать существующее или допустимое имя группы; миграция 000002 сохраняет legacy student rows без группы. Миграция 000003 создаёт реестр student_groups, переносит в него известные значения и заполняет student_group_id. Публичная регистрация игнорирует любые поля role и всегда создаёт student. organization_id и student_group_id остаются nullable для совместимости с legacy-аккаунтами; новые сценарии создания и назначения ролей обязаны заполнять нужные связи. organizer/admin/curator создаются только доверенной серверной процедурой или административным workflow; секреты не хранятся в исходниках.
+Ограничения: PK(id); UNIQUE(email); email = lower(btrim(email)); full_name длиной 1–120 символов; role входит в фиксированный набор; student_group, если задана, имеет длину 1–64 символа после trim. Новые student обязаны передавать существующее или допустимое имя группы; миграция 000002 сохраняет legacy student rows без группы. Миграция 000003 создаёт реестр student_groups, переносит в него известные значения и заполняет student_group_id. Публичная регистрация игнорирует любые поля role и всегда создаёт student. organization_id и student_group_id остаются nullable для совместимости с legacy-аккаунтами; новые сценарии создания и назначения ролей обязаны заполнять нужные связи. Публичная регистрация принимает только существующую запись student_groups и не создаёт новые группы. organizer/admin/curator создаются только доверенной серверной процедурой или административным workflow; секреты не хранятся в исходниках.
 
 Индексы: UNIQUE(email) уже создаёт необходимый индекс. Дополнительный role index не нужен до появления подтверждённого query pattern.
 
@@ -323,4 +323,19 @@ CREATE INDEX moderation_logs_event_created_at_idx
 - `curator_group_assignments` — назначение куратора на учебные группы. Один group имеет одного основного куратора, куратор может обслуживать несколько групп. Проверка ролей curator/admin выполняется в сервисном слое.
 - `organizer_invites` — приглашения с хешем случайного токена, сроком действия, статусами использования и отзыва. Сами bearer-токены в БД не сохраняются.
 
-Существующие пользователи и мероприятия не удаляются. Legacy student без указанной группы остаются без `student_group_id`, а legacy organizer могут временно оставаться без `organization_id` до назначения администратором. Публичная регистрация продолжает всегда создавать student; при регистрации сервер обеспечивает существование записи группы и сохраняет оба поля — имя и FK.
+Существующие пользователи и мероприятия не удаляются. Legacy student без указанной группы остаются без `student_group_id`, а legacy organizer могут временно оставаться без `organization_id` до назначения администратором. Публичная регистрация продолжает всегда создавать student, но принимает только существующую группу из административного реестра; сервер сам сохраняет каноническое имя и FK, не позволяя клиенту создавать новые группы.
+
+
+## 15. Приглашения организаторов — P.04
+
+`organizer_invites` is the authoritative one-time invitation ledger. The API never returns `token_hash`. On creation the server generates 32 cryptographically random bytes, encodes the token as unpadded base64url and stores only SHA-256(token) in `token_hash`. The un-hashed token is returned once in the create response and is never recoverable from the database or list endpoint.
+
+Invitation lifecycle:
+- `active`: `used_at IS NULL`, `revoked_at IS NULL`, `expires_at > now()`.
+- `used`: `used_at` and `accepted_by_user_id` are both set by one transaction.
+- `revoked`: `revoked_at` is set by an administrator before use.
+- `expired`: expiration passed before use or revocation.
+
+Acceptance locks the invite row with `SELECT ... FOR UPDATE`, verifies it is still active, creates the organizer with `organization_id` copied from the invite, marks the invite used and inserts the authenticated session in one PostgreSQL transaction. A repeated or concurrent redemption cannot create a second account. A failed account insert rolls back and does not consume the invitation. The same token cannot be viewed in admin list responses.
+
+Default lifetime is 168 hours (7 days); administrator may choose 1–720 hours. The invite is revocable until used or expired.

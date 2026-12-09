@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"testing"
@@ -15,16 +16,25 @@ func (testHasher) VerifyPassword(password, hash string) (bool, error) {
 }
 
 type fakeRepository struct {
-	user         UserRecord
-	session      SessionRecord
-	emailExists  bool
-	createdRole  Role
-	createdGroup string
-	csrfHash     []byte
-	revoked      bool
+	user              UserRecord
+	session           SessionRecord
+	emailExists       bool
+	createdRole       Role
+	createdGroup      string
+	missingGroup      bool
+	invitePreview     OrganizerInvitePreview
+	inviteError       error
+	inviteTokenHash   []byte
+	inviteCreateError error
+	createdOrganizer  User
+	csrfHash          []byte
+	revoked           bool
 }
 
 func (f *fakeRepository) CreateStudentWithSession(_ context.Context, fullName, group, email, passwordHash string, _ SessionToCreate) (User, error) {
+	if f.missingGroup {
+		return User{}, ErrStudentGroupNotFound
+	}
 	if f.emailExists {
 		return User{}, ErrEmailAlreadyExists
 	}
@@ -53,6 +63,32 @@ func (f *fakeRepository) CreatePrivilegedUser(_ context.Context, _, _, _ string,
 	f.createdRole = role
 	return nil
 }
+
+func (f *fakeRepository) InspectOrganizerInvite(_ context.Context, tokenHash []byte) (OrganizerInvitePreview, error) {
+	f.inviteTokenHash = append([]byte(nil), tokenHash...)
+	if f.inviteError != nil {
+		return OrganizerInvitePreview{}, f.inviteError
+	}
+	return f.invitePreview, nil
+}
+
+func (f *fakeRepository) CreateOrganizerWithInviteSession(_ context.Context, tokenHash []byte, fullName, email, passwordHash string, _ SessionToCreate) (User, error) {
+	if f.inviteCreateError != nil {
+		return User{}, f.inviteCreateError
+	}
+	if f.emailExists {
+		return User{}, ErrEmailAlreadyExists
+	}
+	if len(f.inviteTokenHash) > 0 && !bytes.Equal(tokenHash, f.inviteTokenHash) {
+		return User{}, ErrOrganizerInviteInvalid
+	}
+	f.emailExists = true
+	f.createdRole = RoleOrganizer
+	organizationID := f.invitePreview.OrganizationID
+	f.createdOrganizer = User{ID: "organizer-1", Email: email, FullName: fullName, OrganizationID: &organizationID, Role: RoleOrganizer, CreatedAt: time.Now()}
+	return f.createdOrganizer, nil
+}
+
 func newTestService(t *testing.T, repo *fakeRepository) *Service {
 	t.Helper()
 	s, err := NewService(repo, testHasher{})
@@ -122,5 +158,82 @@ func TestPrivilegedUserAllowsOrganizerCuratorOrAdmin(t *testing.T) {
 	}
 	if err := s.CreatePrivilegedUser(context.Background(), "Student", "student@example.edu", "long-enough-password", RoleStudent); err == nil {
 		t.Fatal("student role must not be accepted by privileged procedure")
+	}
+}
+
+func TestRegisterRejectsUnlistedStudentGroup(t *testing.T) {
+	s := newTestService(t, &fakeRepository{missingGroup: true})
+	_, err := s.Register(context.Background(), RegisterInput{
+		FullName: "Student", Group: "UNKNOWN-99", Email: "student@example.edu", Password: "long-enough-password",
+	})
+	if !errors.Is(err, ErrStudentGroupNotFound) {
+		t.Fatalf("expected unlisted group error, got %v", err)
+	}
+}
+
+func TestOrganizerInviteInspectionAndRegistration(t *testing.T) {
+	rawToken, err := randomToken()
+	if err != nil {
+		t.Fatal(err)
+	}
+	organizationID := "org-1"
+	repo := &fakeRepository{invitePreview: OrganizerInvitePreview{
+		OrganizationID: organizationID, OrganizationName: "College Union", ExpiresAt: time.Now().Add(time.Hour),
+	}}
+	s := newTestService(t, repo)
+	preview, err := s.InspectOrganizerInvite(context.Background(), rawToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if preview.OrganizationID != organizationID || preview.OrganizationName != "College Union" {
+		t.Fatalf("unexpected invite preview: %+v", preview)
+	}
+	expectedHash := append([]byte(nil), repo.inviteTokenHash...)
+	result, err := s.RegisterOrganizer(context.Background(), OrganizerRegistrationInput{
+		InviteToken: rawToken, FullName: "  Organizer Name  ", Email: " Organizer@Example.edu ", Password: "strong-organizer-password",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.User.Role != RoleOrganizer || result.User.FullName != "Organizer Name" || result.User.Email != "organizer@example.edu" {
+		t.Fatalf("unexpected organizer user: %+v", result.User)
+	}
+	if result.User.OrganizationID == nil || *result.User.OrganizationID != organizationID {
+		t.Fatalf("organization was not inherited from the invitation: %+v", result.User)
+	}
+	if result.Token == "" {
+		t.Fatal("organizer session token was not returned")
+	}
+	if !bytes.Equal(expectedHash, repo.inviteTokenHash) {
+		t.Fatal("invitation token hash changed unexpectedly")
+	}
+}
+
+func TestOrganizerInviteRegistrationRejectsMalformedAndInactiveInvites(t *testing.T) {
+	s := newTestService(t, &fakeRepository{})
+	_, err := s.RegisterOrganizer(context.Background(), OrganizerRegistrationInput{
+		InviteToken: "not-a-token", FullName: "Organizer", Email: "organizer@example.edu", Password: "strong-organizer-password",
+	})
+	var validation *ValidationError
+	if !errors.As(err, &validation) {
+		t.Fatalf("malformed invite must return validation error, got %v", err)
+	}
+	if _, ok := validation.Fields["inviteToken"]; !ok {
+		t.Fatalf("missing invite token field error: %+v", validation.Fields)
+	}
+
+	rawToken, tokenErr := randomToken()
+	if tokenErr != nil {
+		t.Fatal(tokenErr)
+	}
+	repo := &fakeRepository{inviteError: ErrOrganizerInviteInvalid, inviteCreateError: ErrOrganizerInviteInvalid}
+	s = newTestService(t, repo)
+	if _, err := s.InspectOrganizerInvite(context.Background(), rawToken); !errors.Is(err, ErrOrganizerInviteInvalid) {
+		t.Fatalf("inactive invite inspection must fail: %v", err)
+	}
+	if _, err := s.RegisterOrganizer(context.Background(), OrganizerRegistrationInput{
+		InviteToken: rawToken, FullName: "Organizer", Email: "organizer@example.edu", Password: "strong-organizer-password",
+	}); !errors.Is(err, ErrOrganizerInviteInvalid) {
+		t.Fatalf("inactive invite registration must fail: %v", err)
 	}
 }
