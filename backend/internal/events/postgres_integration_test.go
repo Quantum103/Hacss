@@ -220,6 +220,10 @@ func TestOrganizerCreateOwnershipSubmitAndApprovedEditAreAtomic(t *testing.T) {
 	if _, err := service.GetOrganizer(context.Background(), f.other, created.ID); !errors.As(err, &apiErr) || apiErr.Status != http.StatusNotFound {
 		t.Fatalf("other organizer must receive 404: %v", err)
 	}
+	hijackTitle := "Foreign event takeover"
+	if _, err := service.Update(context.Background(), f.other, created.ID, events.Patch{Title: &hijackTitle}); !errors.As(err, &apiErr) || apiErr.Status != http.StatusNotFound {
+		t.Fatalf("other organizer must not edit a foreign event and must receive 404: %v", err)
+	}
 	owned, ownedTotal, err := service.ListOrganizer(context.Background(), f.organizer, events.Filter{Page: 1, PageSize: 20, Sort: "createdAt", Order: "desc"})
 	if err != nil { t.Fatal(err) }
 	if ownedTotal != 1 || len(owned) != 1 || owned[0].ID != created.ID {
