@@ -14,8 +14,7 @@ func TestWriteCSVUsesExcelCompatibleFormatAndEscapesValues(t *testing.T) {
 		StudentName: `=HYPERLINK("https://bad.example";"click")`,
 		StudentGroup: &group,
 		StudentEmail: "student@example.test",
-		EventTitle: "Кампус
-Форум",
+		EventTitle: "Кампус\nФорум",
 		Status: StatusActive,
 		RegisteredAt: time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC),
 	}}
