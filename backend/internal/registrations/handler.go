@@ -33,6 +33,10 @@ func (h *Handler) MountRoutes(r chi.Router, authHandler *auth.Handler) {
 		student.Use(authHandler.RequireRoles(auth.RoleStudent))
 		student.Post("/events/{eventID}/registrations",
 			authHandler.RequireCSRF(http.HandlerFunc(h.register)).ServeHTTP)
+		student.Post("/events/{eventID}/attendance/me",
+			authHandler.RequireCSRF(http.HandlerFunc(h.markAttended)).ServeHTTP)
+		student.Post("/events/{eventID}/reviews/me",
+			authHandler.RequireCSRF(http.HandlerFunc(h.submitReview)).ServeHTTP)
 		student.Delete("/events/{eventID}/registrations/me",
 			authHandler.RequireCSRF(http.HandlerFunc(h.cancel)).ServeHTTP)
 		student.Get("/events/{eventID}/registrations/me", h.getMineStatus)
@@ -72,6 +76,53 @@ func (h *Handler) register(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	events.WriteJSON(w, http.StatusCreated, map[string]any{"data": toRegistrationDTO(item)})
+}
+
+func (h *Handler) markAttended(w http.ResponseWriter, r *http.Request) {
+	principal, ok := auth.PrincipalFromContext(r.Context())
+	if !ok {
+		events.WriteError(w, r, events.NewAPIError(http.StatusUnauthorized, "unauthorized", "Authentication is required.", nil))
+		return
+	}
+	eventID, err := parseEventID(r)
+	if err != nil {
+		events.WriteError(w, r, err)
+		return
+	}
+	item, err := h.service.MarkAttended(r.Context(), eventID, principal.ID)
+	if err != nil {
+		events.WriteError(w, r, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	events.WriteJSON(w, http.StatusOK, map[string]any{"data": toRegistrationDTO(item)})
+}
+
+func (h *Handler) submitReview(w http.ResponseWriter, r *http.Request) {
+	principal, ok := auth.PrincipalFromContext(r.Context())
+	if !ok {
+		events.WriteError(w, r, events.NewAPIError(http.StatusUnauthorized, "unauthorized", "Authentication is required.", nil))
+		return
+	}
+	eventID, err := parseEventID(r)
+	if err != nil {
+		events.WriteError(w, r, err)
+		return
+	}
+	var body ReviewInputRequest
+	if err := events.DecodeJSON(w, r, &body); err != nil {
+		events.WriteError(w, r, err)
+		return
+	}
+	if err := h.service.SubmitReview(r.Context(), eventID, principal.ID, ReviewInput{
+		Rating: body.Rating, Advantages: body.Advantages,
+		Disadvantages: body.Disadvantages, Wishes: body.Wishes,
+	}); err != nil {
+		events.WriteError(w, r, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	events.WriteJSON(w, http.StatusCreated, map[string]any{"data": map[string]bool{"submitted": true}})
 }
 
 func (h *Handler) cancel(w http.ResponseWriter, r *http.Request) {
@@ -301,6 +352,13 @@ func parseExportStatus(r *http.Request) (Status, error) {
 		status = Status(raw[0])
 	}
 	return status, nil
+}
+
+type ReviewInputRequest struct {
+	Rating        int    `json:"rating"`
+	Advantages    string `json:"advantages"`
+	Disadvantages string `json:"disadvantages"`
+	Wishes        string `json:"wishes"`
 }
 
 func invalidFilter(message string) error {
