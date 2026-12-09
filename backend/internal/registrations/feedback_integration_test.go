@@ -85,6 +85,10 @@ func TestStudentAttendanceAndPrivateEventReviewWorkflow(t *testing.T) {
 	} else {
 		expectAPIError(t, err, http.StatusConflict, "review_already_submitted")
 	}
+	// Leave the registration attended but without a review for the HTTP flow below.
+	if _, err := f.pool.Exec(context.Background(), "DELETE FROM event_reviews WHERE registration_id=$1", studentRegistrationID); err != nil {
+		t.Fatalf("reset review fixture before exercising HTTP submission: %v", err)
+	}
 
 	futureEventID := f.addEvent(t, f.organizerID, "Future feedback event", "approved", time.Now().UTC().Add(time.Hour), nil)
 	if _, err := f.pool.Exec(context.Background(),
