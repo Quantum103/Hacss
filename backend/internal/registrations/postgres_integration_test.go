@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"encoding/csv"
+	"fmt"
 	"crypto/sha256"
 	"encoding/base64"
 	"errors"
@@ -562,5 +564,198 @@ func TestHTTPRegistrationCancellationAndRoleRestrictions(t *testing.T) {
 	cancelled := call(http.MethodDelete, "/api/v1/events/"+eventID+"/registrations/me", studentCookie, studentCSRF)
 	if cancelled.Code != http.StatusOK || !strings.Contains(cancelled.Body.String(), `"status":"cancelled"`) {
 		t.Fatalf("student cancellation failed: %d %s", cancelled.Code, cancelled.Body.String())
+	}
+}
+
+
+func decodeCSVExport(t *testing.T, body []byte) [][]string {
+	t.Helper()
+	if !bytes.HasPrefix(body, []byte{0xEF, 0xBB, 0xBF}) {
+		t.Fatal("CSV response is missing UTF-8 BOM")
+	}
+	payload := string(body[3:])
+	if !strings.HasPrefix(payload, "sep=;\r\n") {
+		t.Fatalf("CSV response is missing the Excel separator directive: %q", payload[:min(len(payload), 20)])
+	}
+	payload = strings.TrimPrefix(payload, "sep=;\r\n")
+	if strings.Contains(strings.ReplaceAll(payload, "\r\n", ""), "\n") {
+		t.Fatal("CSV response contains non-CRLF line endings")
+	}
+	reader := csv.NewReader(strings.NewReader(payload))
+	reader.Comma = ';'
+	records, err := reader.ReadAll()
+	if err != nil {
+		t.Fatalf("parse exported CSV: %v", err)
+	}
+	for index, record := range records {
+		if len(record) != 7 {
+			t.Fatalf("CSV record %d has %d columns, want 7: %#v", index, len(record), record)
+		}
+	}
+	return records
+}
+
+func TestHTTPCSVExportFiltersAllRecordsAndEnforcesAccess(t *testing.T) {
+	f := newRegistrationFixture(t)
+	eventTitle := "Проверка полного CSV-экспорта"
+	eventID := f.addEvent(t, f.organizerID, eventTitle, "approved", futureStart(), nil)
+	otherEventID := f.addEvent(t, f.otherOrganizerID, "Чужое мероприятие", "approved", futureStart(), nil)
+
+	firstRegisteredAt := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
+	const activeParticipants = 105
+	for index := 1; index <= activeParticipants; index++ {
+		name := fmt.Sprintf("Участник %03d", index)
+		group := fmt.Sprintf("ИС-%02d", index%10)
+		email := fmt.Sprintf("csv-student-%03d@example.test", index)
+		if index == 1 {
+			name = "Иван Иванов"
+			group = "ИС-21"
+			email = "ivan-csv@example.test"
+		}
+		studentID := f.addUser(t, name, email, "student", group)
+		registeredAt := firstRegisteredAt.Add(time.Duration(index-1) * time.Minute)
+		if _, err := f.pool.Exec(context.Background(),
+			"INSERT INTO registrations (event_id, student_id, status, created_at) VALUES ($1,$2,'active',$3)",
+			eventID, studentID, registeredAt,
+		); err != nil {
+			t.Fatalf("insert active registration %d: %v", index, err)
+		}
+	}
+
+	cancelledAt := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
+	cancelledRegisteredAt := time.Date(2026, 12, 9, 9, 0, 0, 0, time.UTC)
+	for _, studentID := range []string{f.studentID, f.otherStudentID} {
+		if _, err := f.pool.Exec(context.Background(),
+			"INSERT INTO registrations (event_id, student_id, status, created_at, cancelled_at) VALUES ($1,$2,'cancelled',$3,$4)",
+			eventID, studentID, cancelledRegisteredAt, cancelledAt,
+		); err != nil {
+			t.Fatalf("insert cancelled registration: %v", err)
+		}
+	}
+
+	authService, err := auth.NewService(auth.NewPostgresRepository(f.pool), auth.Argon2idHasher{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	security := config.SecurityConfig{
+		AllowedOrigins:    []string{"https://campus.example.test"},
+		SessionCookieName: "campus_session",
+	}
+	authHandler := auth.NewHandler(authService, security)
+	registrationRepository, err := registrations.NewPostgresRepository(f.pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	registrationService, err := registrations.NewService(registrationRepository)
+	if err != nil {
+		t.Fatal(err)
+	}
+	registrationHandler, err := registrations.NewHandler(registrationService)
+	if err != nil {
+		t.Fatal(err)
+	}
+	router := httpserver.NewRouter(
+		slog.New(slog.NewTextHandler(io.Discard, nil)),
+		poolPinger{pool: f.pool},
+		time.Second,
+		httpserver.RouterOptions{
+			AuthHandler:          authHandler,
+			RegistrationsHandler: registrationHandler,
+		},
+	)
+
+	ownerCookie, _ := createTestSession(t, f, f.organizerID)
+	foreignOrganizerCookie, _ := createTestSession(t, f, f.otherOrganizerID)
+	adminCookie, _ := createTestSession(t, f, f.adminID)
+	studentCookie, _ := createTestSession(t, f, f.studentID)
+
+	request := func(path, cookie string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		if cookie != "" {
+			req.AddCookie(&http.Cookie{Name: "campus_session", Value: cookie})
+		}
+		recorder := httptest.NewRecorder()
+		router.ServeHTTP(recorder, req)
+		return recorder
+	}
+
+	organizerPath := "/api/v1/organizer/events/" + eventID + "/registrations/export.csv"
+	adminPath := "/api/v1/admin/events/" + eventID + "/registrations/export.csv"
+	if got := request(organizerPath, ""); got.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated organizer export must return 401, got %d", got.Code)
+	}
+	if got := request(organizerPath, studentCookie); got.Code != http.StatusForbidden {
+		t.Fatalf("student organizer export must return 403, got %d", got.Code)
+	}
+	if got := request(adminPath, studentCookie); got.Code != http.StatusForbidden {
+		t.Fatalf("student admin export must return 403, got %d", got.Code)
+	}
+	if got := request(organizerPath, foreignOrganizerCookie); got.Code != http.StatusNotFound {
+		t.Fatalf("foreign organizer export must return 404, got %d", got.Code)
+	}
+
+	ownerResponse := request(organizerPath, ownerCookie)
+	if ownerResponse.Code != http.StatusOK {
+		t.Fatalf("owner export failed: %d %s", ownerResponse.Code, ownerResponse.Body.String())
+	}
+	if ownerResponse.Header().Get("Content-Type") != "text/csv; charset=utf-8" {
+		t.Fatalf("unexpected CSV Content-Type: %q", ownerResponse.Header().Get("Content-Type"))
+	}
+	if !strings.Contains(ownerResponse.Header().Get("Content-Disposition"), "attachment;") {
+		t.Fatalf("CSV must be an attachment: %q", ownerResponse.Header().Get("Content-Disposition"))
+	}
+	if ownerResponse.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("CSV must disable caching, got %q", ownerResponse.Header().Get("Cache-Control"))
+	}
+	activeRecords := decodeCSVExport(t, ownerResponse.Body.Bytes())
+	if len(activeRecords) != activeParticipants+1 {
+		t.Fatalf("default active export returned %d records, want header + %d participants", len(activeRecords), activeParticipants)
+	}
+	if strings.Join(activeRecords[0], "|") != "student_name|student_group|email|event_title|status|registered_at|cancelled_at" {
+		t.Fatalf("unexpected CSV columns: %#v", activeRecords[0])
+	}
+	first := activeRecords[1]
+	if first[0] != "Иван Иванов" || first[1] != "ИС-21" || first[2] != "ivan-csv@example.test" ||
+		first[3] != eventTitle || first[4] != "active" || first[5] != firstRegisteredAt.Format(time.RFC3339) || first[6] != "" {
+		t.Fatalf("CSV values do not match the PostgreSQL records: %#v", first)
+	}
+	if strings.Contains(string(ownerResponse.Body.Bytes()), "password_hash") ||
+		strings.Contains(string(ownerResponse.Body.Bytes()), "token_hash") ||
+		strings.Contains(string(ownerResponse.Body.Bytes()), "csrf_token_hash") {
+		t.Fatal("CSV must not expose internal authentication data")
+	}
+
+	cancelledResponse := request(organizerPath+"?status=cancelled", ownerCookie)
+	if cancelledResponse.Code != http.StatusOK {
+		t.Fatalf("cancelled CSV export failed: %d %s", cancelledResponse.Code, cancelledResponse.Body.String())
+	}
+	cancelledRecords := decodeCSVExport(t, cancelledResponse.Body.Bytes())
+	if len(cancelledRecords) != 3 {
+		t.Fatalf("cancelled filter returned %d records, want header + 2 cancelled rows", len(cancelledRecords))
+	}
+	if cancelledRecords[1][4] != "cancelled" || cancelledRecords[1][5] != cancelledRegisteredAt.Format(time.RFC3339) ||
+		cancelledRecords[1][6] != cancelledAt.Format(time.RFC3339) {
+		t.Fatalf("cancelled registration fields are incorrect: %#v", cancelledRecords[1])
+	}
+
+	if got := request(organizerPath+"?status=unknown", ownerCookie); got.Code != http.StatusBadRequest {
+		t.Fatalf("invalid status filter must return 400, got %d", got.Code)
+	}
+	if got := request("/api/v1/organizer/events/not-a-uuid/registrations/export.csv", ownerCookie); got.Code != http.StatusBadRequest {
+		t.Fatalf("invalid event UUID must return 400, got %d", got.Code)
+	}
+	missingEventID := "00000000-0000-4000-8000-000000000001"
+	if got := request("/api/v1/organizer/events/"+missingEventID+"/registrations/export.csv", ownerCookie); got.Code != http.StatusNotFound {
+		t.Fatalf("missing event must return 404, got %d", got.Code)
+	}
+
+	adminResponse := request("/api/v1/admin/events/"+otherEventID+"/registrations/export.csv", adminCookie)
+	if adminResponse.Code != http.StatusOK {
+		t.Fatalf("admin must export another organizer's existing event: %d %s", adminResponse.Code, adminResponse.Body.String())
+	}
+	adminRecords := decodeCSVExport(t, adminResponse.Body.Bytes())
+	if len(adminRecords) != 1 {
+		t.Fatalf("empty event export must contain only the header, got %d records", len(adminRecords))
 	}
 }

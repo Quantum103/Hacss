@@ -21,7 +21,7 @@ describe('CSV download helpers', () => {
 
   it('downloads a CSV using credentials and releases the object URL', async () => {
     vi.useFakeTimers();
-    const fetchMock = vi.fn().mockResolvedValue(new Response('sep=;\\r\\nstudent_name;email\\r\\n', {
+    const fetchMock = vi.fn().mockResolvedValue(new Response('\uFEFFsep=;\r\nstudent_name;email\r\n', {
       status: 200,
       headers: {
         'Content-Type': 'text/csv; charset=utf-8',
@@ -58,28 +58,61 @@ describe('CSV download helpers', () => {
     expect(anchor.click).toHaveBeenCalledOnce();
     expect(anchor.remove).toHaveBeenCalledOnce();
     expect(createObjectURL).toHaveBeenCalledOnce();
+    expect(createObjectURL).toHaveBeenCalledWith(expect.any(Blob));
     expect(revokeObjectURL).not.toHaveBeenCalled();
 
     vi.runAllTimers();
     expect(revokeObjectURL).toHaveBeenCalledWith('blob:download');
   });
 
-  it('converts Backend JSON errors into ApiError for CSV requests', async () => {
+  it.each([
+    [401, 'unauthorized'],
+    [403, 'forbidden'],
+    [404, 'not_found'],
+    [500, 'internal_error'],
+  ] as const)('converts HTTP %i JSON failures into ApiError', async (status, code) => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({
       error: {
-        code: 'not_found',
-        message: 'Event not found.',
+        code,
+        message: 'CSV export failed.',
         requestId: 'request-1',
       },
     }), {
-      status: 404,
+      status,
       headers: { 'Content-Type': 'application/json' },
     })));
 
-    await expect(downloadCsv('/admin/events/missing/registrations/export.csv')).rejects.toMatchObject({
-      status: 404,
-      code: 'not_found',
+    await expect(downloadCsv('/admin/events/event-1/registrations/export.csv')).rejects.toMatchObject({
+      status,
+      code,
       requestId: 'request-1',
+    });
+  });
+
+  it.each(['text/html', 'application/json', 'text/plain'])(
+    'does not save a successful non-CSV response with content type %s',
+    async (contentType) => {
+      vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('<html>proxy error</html>', {
+        status: 200,
+        headers: { 'Content-Type': contentType },
+      })));
+
+      await expect(downloadCsv('/admin/events/event-1/registrations/export.csv')).rejects.toMatchObject({
+        status: 200,
+        code: 'invalid_download_response',
+      });
+    },
+  );
+
+  it('rejects a response labelled as CSV when its bytes are not an Excel CSV file', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('{"data":[]}', {
+      status: 200,
+      headers: { 'Content-Type': 'text/csv; charset=utf-8' },
+    })));
+
+    await expect(downloadCsv('/admin/events/event-1/registrations/export.csv')).rejects.toMatchObject({
+      status: 200,
+      code: 'invalid_download_response',
     });
   });
 

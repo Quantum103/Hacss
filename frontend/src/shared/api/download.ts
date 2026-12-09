@@ -52,6 +52,13 @@ async function readDownloadError(response: Response): Promise<ApiError> {
   });
 }
 
+const excelCsvPrefix = [0xef, 0xbb, 0xbf, 0x73, 0x65, 0x70, 0x3d, 0x3b, 0x0d, 0x0a];
+
+async function hasExcelCsvPrefix(blob: Blob): Promise<boolean> {
+  const prefix = new Uint8Array(await blob.slice(0, excelCsvPrefix.length).arrayBuffer());
+  return excelCsvPrefix.every((byte, index) => prefix[index] === byte);
+}
+
 export async function downloadCsv(path: string, signal?: AbortSignal): Promise<string> {
   let response: Response;
   try {
@@ -70,7 +77,21 @@ export async function downloadCsv(path: string, signal?: AbortSignal): Promise<s
 
   if (!response.ok) throw await readDownloadError(response);
 
+  const contentType = response.headers.get('Content-Type')?.split(';', 1)[0]?.trim().toLowerCase();
+  if (contentType !== 'text/csv') {
+    throw new ApiError(response.status, {
+      code: 'invalid_download_response',
+      message: 'Сервер вернул не CSV-файл. Скачивание отменено.',
+    });
+  }
+
   const blob = await response.blob();
+  if (!(await hasExcelCsvPrefix(blob))) {
+    throw new ApiError(response.status, {
+      code: 'invalid_download_response',
+      message: 'Полученный файл не соответствует формату CAMPUS CSV.',
+    });
+  }
   const filename = parseFilename(response.headers.get('Content-Disposition'));
   const objectUrl = URL.createObjectURL(blob);
   const anchor = document.createElement('a');
