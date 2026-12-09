@@ -164,8 +164,8 @@ func newTestFixture(t *testing.T) *testFixture {
 		testPinger{pool: pool},
 		time.Second,
 		httpserver.RouterOptions{
-			AllowedOrigins: []string{testOrigin},
-			AuthHandler: authHandler,
+			AllowedOrigins:        []string{testOrigin},
+			AuthHandler:           authHandler,
 			AdministrationHandler: administrationHandler,
 		},
 	)
