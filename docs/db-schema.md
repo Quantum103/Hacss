@@ -324,3 +324,18 @@ CREATE INDEX moderation_logs_event_created_at_idx
 - `organizer_invites` — приглашения с хешем случайного токена, сроком действия, статусами использования и отзыва. Сами bearer-токены в БД не сохраняются.
 
 Существующие пользователи и мероприятия не удаляются. Legacy student без указанной группы остаются без `student_group_id`, а legacy organizer могут временно оставаться без `organization_id` до назначения администратором. Публичная регистрация продолжает всегда создавать student, но принимает только существующую группу из административного реестра; сервер сам сохраняет каноническое имя и FK, не позволяя клиенту создавать новые группы.
+
+
+## 15. Приглашения организаторов — P.04
+
+`organizer_invites` is the authoritative one-time invitation ledger. The API never returns `token_hash`. On creation the server generates 32 cryptographically random bytes, encodes the token as unpadded base64url and stores only SHA-256(token) in `token_hash`. The un-hashed token is returned once in the create response and is never recoverable from the database or list endpoint.
+
+Invitation lifecycle:
+- `active`: `used_at IS NULL`, `revoked_at IS NULL`, `expires_at > now()`.
+- `used`: `used_at` and `accepted_by_user_id` are both set by one transaction.
+- `revoked`: `revoked_at` is set by an administrator before use.
+- `expired`: expiration passed before use or revocation.
+
+Acceptance locks the invite row with `SELECT ... FOR UPDATE`, verifies it is still active, creates the organizer with `organization_id` copied from the invite, marks the invite used and inserts the authenticated session in one PostgreSQL transaction. A repeated or concurrent redemption cannot create a second account. A failed account insert rolls back and does not consume the invitation. The same token cannot be viewed in admin list responses.
+
+Default lifetime is 168 hours (7 days); administrator may choose 1–720 hours. The invite is revocable until used or expired.

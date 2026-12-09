@@ -74,6 +74,65 @@ func (s *Service) Register(ctx context.Context, input RegisterInput) (SessionRes
 	return SessionResult{User: user, Token: rawToken}, nil
 }
 
+func (s *Service) InspectOrganizerInvite(ctx context.Context, rawToken string) (OrganizerInvitePreview, error) {
+	hash, err := hashOrganizerInviteToken(rawToken)
+	if err != nil {
+		return OrganizerInvitePreview{}, ErrOrganizerInviteInvalid
+	}
+	return s.repository.InspectOrganizerInvite(ctx, hash)
+}
+
+func (s *Service) RegisterOrganizer(ctx context.Context, input OrganizerRegistrationInput) (SessionResult, error) {
+	fullName := strings.TrimSpace(input.FullName)
+	email, emailErr := normalizeEmail(input.Email)
+	fields := make(map[string]string)
+	if n := utf8.RuneCountInString(fullName); n < 1 || n > 120 {
+		fields["fullName"] = "Full name must contain 1–120 characters."
+	}
+	if emailErr != nil {
+		fields["email"] = "Invalid email address."
+	}
+	if n := utf8.RuneCountInString(input.Password); n < 12 || n > 128 {
+		fields["password"] = "Password must contain 12–128 characters."
+	}
+	if _, err := hashOrganizerInviteToken(input.InviteToken); err != nil {
+		fields["inviteToken"] = "The invitation link is invalid or expired."
+	}
+	if len(fields) > 0 {
+		return SessionResult{}, &ValidationError{Fields: fields}
+	}
+
+	tokenHash, _ := hashOrganizerInviteToken(input.InviteToken)
+	passwordHash, err := s.hasher.HashPassword(input.Password)
+	if err != nil {
+		return SessionResult{}, fmt.Errorf("hash organizer registration password: %w", err)
+	}
+	session, rawToken, err := newSessionToCreate()
+	if err != nil {
+		return SessionResult{}, err
+	}
+	user, err := s.repository.CreateOrganizerWithInviteSession(ctx, tokenHash, fullName, email, passwordHash, session)
+	if errors.Is(err, ErrEmailAlreadyExists) {
+		return SessionResult{}, ErrEmailAlreadyExists
+	}
+	if errors.Is(err, ErrOrganizerInviteInvalid) {
+		return SessionResult{}, ErrOrganizerInviteInvalid
+	}
+	if err != nil {
+		return SessionResult{}, fmt.Errorf("register organizer from invitation: %w", err)
+	}
+	return SessionResult{User: user, Token: rawToken}, nil
+}
+
+func hashOrganizerInviteToken(rawToken string) ([]byte, error) {
+	decoded, err := base64.RawURLEncoding.DecodeString(rawToken)
+	if err != nil || len(decoded) != 32 || base64.RawURLEncoding.EncodeToString(decoded) != rawToken {
+		return nil, fmt.Errorf("invalid organizer invitation token")
+	}
+	hash := sha256.Sum256([]byte(rawToken))
+	return hash[:], nil
+}
+
 func (s *Service) Login(ctx context.Context, input LoginInput) (SessionResult, error) {
 	email, err := normalizeEmail(input.Email)
 	if err != nil || input.Password == "" || utf8.RuneCountInString(input.Password) > 128 {

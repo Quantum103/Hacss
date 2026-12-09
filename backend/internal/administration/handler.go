@@ -38,6 +38,9 @@ func (h *Handler) MountRoutes(r chi.Router, authHandler *auth.Handler) {
 		protected.Delete("/admin/groups/{groupID}/curator", authHandler.RequireCSRF(http.HandlerFunc(h.removeCurator)).ServeHTTP)
 		protected.Get("/admin/organizers", h.listOrganizers)
 		protected.Put("/admin/organizers/{organizerID}/organization", authHandler.RequireCSRF(http.HandlerFunc(h.assignOrganizerOrganization)).ServeHTTP)
+		protected.Get("/admin/organizer-invites", h.listOrganizerInvites)
+		protected.Post("/admin/organizer-invites", authHandler.RequireCSRF(http.HandlerFunc(h.createOrganizerInvite)).ServeHTTP)
+		protected.Delete("/admin/organizer-invites/{inviteID}", authHandler.RequireCSRF(http.HandlerFunc(h.revokeOrganizerInvite)).ServeHTTP)
 	})
 }
 
@@ -274,4 +277,63 @@ type curatorRequest struct {
 
 type organizationAssignmentRequest struct {
 	OrganizationID string `json:"organizationId"`
+}
+
+type createOrganizerInviteRequest struct {
+	OrganizationID string `json:"organizationId"`
+	ExpiresInHours int    `json:"expiresInHours"`
+}
+
+func (h *Handler) createOrganizerInvite(w http.ResponseWriter, r *http.Request) {
+	actorID, ok := adminID(w, r)
+	if !ok {
+		return
+	}
+	var body createOrganizerInviteRequest
+	if err := events.DecodeJSON(w, r, &body); err != nil {
+		events.WriteError(w, r, err)
+		return
+	}
+	if !events.IsUUID(body.OrganizationID) {
+		events.WriteError(w, r, events.NewAPIError(http.StatusBadRequest, "invalid_request", "organizationId must be a valid UUID.", nil))
+		return
+	}
+	created, err := h.service.CreateOrganizerInvite(r.Context(), actorID, body.OrganizationID, body.ExpiresInHours)
+	if err != nil {
+		events.WriteError(w, r, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Pragma", "no-cache")
+	events.WriteJSON(w, http.StatusCreated, map[string]any{"data": created})
+}
+
+func (h *Handler) listOrganizerInvites(w http.ResponseWriter, r *http.Request) {
+	actorID, ok := adminID(w, r)
+	if !ok {
+		return
+	}
+	items, err := h.service.ListOrganizerInvites(r.Context(), actorID)
+	if err != nil {
+		events.WriteError(w, r, err)
+		return
+	}
+	events.WriteJSON(w, http.StatusOK, map[string]any{"data": items})
+}
+
+func (h *Handler) revokeOrganizerInvite(w http.ResponseWriter, r *http.Request) {
+	actorID, ok := adminID(w, r)
+	if !ok {
+		return
+	}
+	inviteID := chi.URLParam(r, "inviteID")
+	if !events.IsUUID(inviteID) {
+		events.WriteError(w, r, events.NewAPIError(http.StatusBadRequest, "invalid_request", "inviteID must be a valid UUID.", nil))
+		return
+	}
+	if err := h.service.RevokeOrganizerInvite(r.Context(), actorID, inviteID); err != nil {
+		events.WriteError(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }

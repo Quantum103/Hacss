@@ -42,6 +42,8 @@ func NewHandler(service *Service, security config.SecurityConfig) *Handler {
 func (h *Handler) MountRoutes(r chi.Router) {
 	r.Post("/register", h.register)
 	r.Post("/login", h.login)
+	r.Post("/organizer-invites/inspect", h.inspectOrganizerInvite)
+	r.Post("/organizer-invites/accept", h.acceptOrganizerInvite)
 	r.Group(func(protected chi.Router) {
 		protected.Use(h.Authentication)
 		protected.Get("/me", h.me)
@@ -75,6 +77,56 @@ func (h *Handler) register(w http.ResponseWriter, r *http.Request) {
 	h.setSessionCookie(w, result.Token)
 	writeAuthJSON(w, http.StatusCreated, map[string]any{"data": map[string]any{"user": result.User}})
 }
+func (h *Handler) inspectOrganizerInvite(w http.ResponseWriter, r *http.Request) {
+	if !h.originAllowed(r) {
+		writeAuthError(w, r, http.StatusForbidden, "csrf_failed", "The request origin is not allowed.", nil)
+		return
+	}
+	if !h.allowRequest(w, r, "invite-inspect", 20, 15*time.Minute) {
+		return
+	}
+	var body struct {
+		InviteToken string `json:"inviteToken"`
+	}
+	if !decodeJSON(w, r, &body) {
+		return
+	}
+	preview, err := h.service.InspectOrganizerInvite(r.Context(), body.InviteToken)
+	if err != nil {
+		h.writeServiceError(w, r, err)
+		return
+	}
+	writeAuthJSON(w, http.StatusOK, map[string]any{"data": preview})
+}
+
+func (h *Handler) acceptOrganizerInvite(w http.ResponseWriter, r *http.Request) {
+	if !h.originAllowed(r) {
+		writeAuthError(w, r, http.StatusForbidden, "csrf_failed", "The request origin is not allowed.", nil)
+		return
+	}
+	if !h.allowRequest(w, r, "invite-accept", 5, time.Hour) {
+		return
+	}
+	var body struct {
+		InviteToken string `json:"inviteToken"`
+		FullName    string `json:"fullName"`
+		Email       string `json:"email"`
+		Password    string `json:"password"`
+	}
+	if !decodeJSON(w, r, &body) {
+		return
+	}
+	result, err := h.service.RegisterOrganizer(r.Context(), OrganizerRegistrationInput{
+		InviteToken: body.InviteToken, FullName: body.FullName, Email: body.Email, Password: body.Password,
+	})
+	if err != nil {
+		h.writeServiceError(w, r, err)
+		return
+	}
+	h.setSessionCookie(w, result.Token)
+	writeAuthJSON(w, http.StatusCreated, map[string]any{"data": map[string]any{"user": result.User}})
+}
+
 func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 	if !h.originAllowed(r) {
 		writeAuthError(w, r, http.StatusForbidden, "csrf_failed", "The request origin is not allowed.", nil)
@@ -202,6 +254,8 @@ func (h *Handler) writeServiceError(w http.ResponseWriter, r *http.Request, err 
 		writeAuthError(w, r, http.StatusConflict, "email_already_exists", "An account with this email already exists.", nil)
 	case errors.Is(err, ErrStudentGroupNotFound):
 		writeAuthError(w, r, http.StatusUnprocessableEntity, "invalid_group", "Select an existing student group.", map[string]any{"fields": map[string]string{"group": "Select a group from the available list."}})
+	case errors.Is(err, ErrOrganizerInviteInvalid):
+		writeAuthError(w, r, http.StatusUnprocessableEntity, "invalid_invite", "This organizer invitation is invalid, expired, already used, or revoked.", nil)
 	case errors.Is(err, ErrInvalidCredentials):
 		writeAuthError(w, r, http.StatusUnauthorized, "invalid_credentials", "Email or password is incorrect.", nil)
 	default:

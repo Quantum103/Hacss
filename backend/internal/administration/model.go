@@ -50,3 +50,20 @@ type GroupOption struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
 }
+
+type OrganizerInvite struct {
+	ID               string     `json:"id"`
+	OrganizationID   string     `json:"organizationId"`
+	OrganizationName string     `json:"organizationName"`
+	CreatedAt        time.Time  `json:"createdAt"`
+	ExpiresAt        time.Time  `json:"expiresAt"`
+	UsedAt           *time.Time `json:"usedAt"`
+	AcceptedByUserID *string    `json:"acceptedByUserId"`
+	RevokedAt        *time.Time `json:"revokedAt"`
+	Status           string     `json:"status"`
+}
+
+type CreatedOrganizerInvite struct {
+	Invite OrganizerInvite `json:"invite"`
+	Token  string          `json:"token"`
+}

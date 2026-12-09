@@ -44,3 +44,16 @@ type SessionResult struct {
 	User  User
 	Token string
 }
+
+type OrganizerInvitePreview struct {
+	OrganizationID   string    `json:"organizationId"`
+	OrganizationName string    `json:"organizationName"`
+	ExpiresAt        time.Time `json:"expiresAt"`
+}
+
+type OrganizerRegistrationInput struct {
+	InviteToken string
+	FullName    string
+	Email       string
+	Password    string
+}

@@ -4,6 +4,9 @@ on:
   push:
     branches:
       - main
+      - feature/p02-role-foundation
+      - feature/p03-admin-management
+      - feature/p04-organizer-invites
   pull_request:
     branches:
       - main
