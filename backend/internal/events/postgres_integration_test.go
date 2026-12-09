@@ -220,9 +220,9 @@ func TestOrganizerCreateOwnershipSubmitAndApprovedEditAreAtomic(t *testing.T) {
 	if _, err := service.GetOrganizer(context.Background(), f.other, created.ID); !errors.As(err, &apiErr) || apiErr.Status != http.StatusNotFound {
 		t.Fatalf("other organizer must receive 404: %v", err)
 	}
-	owned, err := service.ListOrganizer(context.Background(), f.organizer, events.Filter{Page: 1, PageSize: 20, Sort: "createdAt", Order: "desc"})
+	owned, ownedTotal, err := service.ListOrganizer(context.Background(), f.organizer, events.Filter{Page: 1, PageSize: 20, Sort: "createdAt", Order: "desc"})
 	if err != nil { t.Fatal(err) }
-	if len(owned) != 1 || owned[0].ID != created.ID {
+	if ownedTotal != 1 || len(owned) != 1 || owned[0].ID != created.ID {
 		t.Fatalf("organizer list must be owner-scoped: %+v", owned)
 	}
 
