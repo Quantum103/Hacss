@@ -47,7 +47,7 @@ export function AdminPage() {
   const auth = useOptionalAuth();
   const csrfToken = auth?.csrfToken ?? null;
   const [events, setEvents] = useState<CampusEvent[]>([]);
-  const [status, setStatus] = useState<EventStatus | ''>('pending');
+  const [status, setStatus] = useState<EventStatus>('pending');
   const [category, setCategory] = useState<EventCategory | ''>('');
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
@@ -196,8 +196,7 @@ export function AdminPage() {
               <CardContent className="grid gap-3 p-4 sm:grid-cols-2">
                 <label className="block">
                   <span className="mb-1.5 block text-xs font-medium text-muted-foreground">Статус</span>
-                  <select value={status} onChange={(event) => { setStatus(event.target.value as EventStatus | ''); setPage(1); }} className="h-10 w-full rounded-lg border border-input bg-background px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring">
-                    <option value="">Все статусы</option>
+                  <select value={status} onChange={(event) => { setStatus(event.target.value as EventStatus); setPage(1); }} className="h-10 w-full rounded-lg border border-input bg-background px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring">
                     {statuses.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
                   </select>
                 </label>

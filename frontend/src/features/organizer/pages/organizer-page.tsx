@@ -100,7 +100,8 @@ export function OrganizerPage() {
       setEditing(await getOrganizerEvent(eventID));
     } catch (requestError) {
       setFormOpen(false);
-      setFormError(errorMessage(requestError));
+      setError(errorMessage(requestError));
+      setFormError(null);
     } finally {
       setFormLoading(false);
     }
