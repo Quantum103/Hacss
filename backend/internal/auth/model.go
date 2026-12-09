@@ -12,14 +12,14 @@ const (
 )
 
 type User struct {
-	ID        string    `json:"id"`
-	Email     string    `json:"email"`
-	FullName  string    `json:"fullName"`
+	ID             string    `json:"id"`
+	Email          string    `json:"email"`
+	FullName       string    `json:"fullName"`
 	Group          *string   `json:"group"`
 	GroupID        *string   `json:"groupId"`
 	OrganizationID *string   `json:"organizationId"`
 	Role           Role      `json:"role"`
-	CreatedAt time.Time `json:"createdAt"`
+	CreatedAt      time.Time `json:"createdAt"`
 }
 type UserRecord struct {
 	User
