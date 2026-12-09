@@ -234,6 +234,7 @@ Query parameters:
 | POST | `/api/v1/events/{eventID}/registrations` | Регистрация на событие | student + CSRF |
 | DELETE | `/api/v1/events/{eventID}/registrations/me` | Отмена своей регистрации | student + CSRF |
 | GET | `/api/v1/me/registrations` | Мои регистрации | student |
+| GET | `/api/v1/events/{eventID}/registrations/me` | Статус своей регистрации на мероприятие | student |
 
 ### 6.1 POST /events/{eventID}/registrations
 
@@ -252,7 +253,11 @@ Body отсутствует; student ID берётся из session, а не о�
 
 Отменяет только собственную active регистрацию текущего студента, только если `starts_at > clock_timestamp()` после получения event lock. Не использовать transaction_timestamp() для проверки после ожидания блокировки. Выставляет cancelled и cancelledAt. При отсутствии active записи — 404 `registration_not_found`. Рекомендуемый ответ 200 с Registration.
 
-### 6.3 GET /me/registrations
+### 6.3 GET /events/{eventID}/registrations/me
+
+Возвращает только последнюю собственную регистрацию текущего студента на указанное мероприятие. Ответ: `200 { "data": Registration }`; если собственной регистрации нет — `200 { "data": null }`. Endpoint не возвращает список участников, количество регистраций или сведения о других студентах.
+
+### 6.4 GET /me/registrations
 
 Query: page, pageSize, optional status=active|cancelled, sort=createdAt, order=asc|desc. Всегда фильтровать по текущему user ID. Возвращать только его записи + краткий event.
 
@@ -321,6 +326,7 @@ Query: page, pageSize, status=active|cancelled (default active), sort=createdAt,
   "student": {
     "id": "0fa7ff0e-1bf5-4d7f-9f93-bfcacb7bd3ac",
     "fullName": "Иван Иванов",
+    "group": "ИС-21",
     "email": "student@example.edu"
   }
 }
@@ -330,7 +336,7 @@ Email другого студента доступен только органи
 
 ### 7.6 GET /organizer/events/{eventID}/registrations/export.csv
 
-Только owner. Query status=active|cancelled, default active. Колонки: student_name, email, status, registered_at, cancelled_at.
+Только owner. Query status=active|cancelled, default active. Колонки: student_name, student_group, email, event_title, status, registered_at, cancelled_at. Обязательные поля задачи включены; status и cancelled_at экспортируются дополнительно.
 
 Excel/CSV правила:
 
@@ -355,6 +361,8 @@ Excel/CSV правила:
 | POST | `/api/v1/admin/events/{eventID}/approve` | Одобрить pending | admin + CSRF |
 | POST | `/api/v1/admin/events/{eventID}/reject` | Отклонить pending | admin + CSRF |
 | GET | `/api/v1/admin/events/{eventID}/moderation-logs` | История переходов | admin |
+| GET | `/api/v1/admin/events/{eventID}/registrations` | Участники любого мероприятия | admin |
+| GET | `/api/v1/admin/events/{eventID}/registrations/export.csv` | CSV участников любого мероприятия | admin |
 
 ### 8.1 GET /admin/events
 
@@ -384,6 +392,14 @@ reason обязателен и не пустой после trim. В транз�
 
 Только admin. Query: `page`, `pageSize` (общие ограничения), `sort=createdAt`, `order=asc|desc` (default asc). История содержит id, actorUserId, actorRole, fromStatus, toStatus, comment, createdAt; сортировка стабильна по createdAt и id. Только чтение; обычный API не меняет и не удаляет журнальные записи.
 
+### 8.5 GET /admin/events/{eventID}/registrations
+
+Только admin. Query и ответ полностью совпадают с `GET /organizer/events/{eventID}/registrations`: page, pageSize, status=active|cancelled (default active), sort=createdAt, order=asc|desc. Возвращается тот же Participant DTO и тот же paginated envelope (включая ФИО, группу, email, статус, дату регистрации и дату отмены). Администратор может просматривать участников любого существующего мероприятия; неизвестный eventID возвращает 404.
+
+### 8.6 GET /admin/events/{eventID}/registrations/export.csv
+
+Только admin. Экспорт участников любого существующего мероприятия. Проверки формата CSV, фильтр status и заголовки ответа совпадают с organizer CSV export. Используется тот же набор CSV-колонок и тот же механизм защиты от Formula Injection.
+
 ## 9. Матрица доступа
 
 | Route group | Public | student | organizer | admin |
@@ -391,10 +407,10 @@ reason обязателен и не пустой после trim. В транз�
 | POST auth/register, POST auth/login | Да | Да | Да | Да |
 | GET public events/event detail approved | Да | Да | Да | Да |
 | GET auth/me, GET auth/csrf, POST auth/logout | Нет | Да | Да | Да |
-| GET me/registrations | Нет | Да | Нет | Нет |
+| GET me/registrations, GET events/{id}/registrations/me | Нет | Да | Нет | Нет |
 | POST/DELETE events/{id}/registrations | Нет | Да | Нет | Нет |
 | /organizer/events/** | Нет | Нет | Только свои | Нет |
-| /admin/events/** | Нет | Нет | Нет | Да |
+| /admin/events/** (включая registrations и export.csv) | Нет | Нет | Нет | Да |
 
 Admin не получает права регистрироваться как student; отдельного admin registration endpoint нет. Организаторские ownership checks выполняются в каждой операции чтения/изменения/экспорта.
 

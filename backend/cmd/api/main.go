@@ -18,6 +18,7 @@ import (
 	"github.com/Quantum103/Hacss/backend/internal/events"
 	"github.com/Quantum103/Hacss/backend/internal/httpserver"
 	"github.com/Quantum103/Hacss/backend/internal/moderation"
+	"github.com/Quantum103/Hacss/backend/internal/registrations"
 )
 
 func main() {
@@ -77,6 +78,19 @@ func run() error {
 		return fmt.Errorf("initialize moderation handler: %w", err)
 	}
 
+	registrationRepository, err := registrations.NewPostgresRepository(pool.Raw())
+	if err != nil {
+		return fmt.Errorf("initialize registrations repository: %w", err)
+	}
+	registrationService, err := registrations.NewService(registrationRepository)
+	if err != nil {
+		return fmt.Errorf("initialize registrations service: %w", err)
+	}
+	registrationHandler, err := registrations.NewHandler(registrationService)
+	if err != nil {
+		return fmt.Errorf("initialize registrations handler: %w", err)
+	}
+
 	address := net.JoinHostPort(cfg.HTTP.Host, strconv.Itoa(cfg.HTTP.Port))
 	server := &http.Server{
 		Addr:              address,
@@ -85,6 +99,7 @@ func run() error {
 			AuthHandler: authHandler,
 			EventsHandler: eventHandler,
 			ModerationHandler: moderationHandler,
+			RegistrationsHandler: registrationHandler,
 		}),
 		ReadHeaderTimeout: cfg.HTTP.ReadTimeout,
 		ReadTimeout:       cfg.HTTP.ReadTimeout,

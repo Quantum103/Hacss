@@ -9,6 +9,7 @@ import (
 	"github.com/Quantum103/Hacss/backend/internal/auth"
 	"github.com/Quantum103/Hacss/backend/internal/events"
 	"github.com/Quantum103/Hacss/backend/internal/moderation"
+	"github.com/Quantum103/Hacss/backend/internal/registrations"
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 )
@@ -20,6 +21,7 @@ type RouterOptions struct {
 	AuthHandler       *auth.Handler
 	EventsHandler     *events.Handler
 	ModerationHandler *moderation.Handler
+	RegistrationsHandler *registrations.Handler
 }
 
 func NewRouter(logger *slog.Logger,db pinger,readinessTimeout time.Duration,options ...RouterOptions)http.Handler{
@@ -46,6 +48,9 @@ func NewRouter(logger *slog.Logger,db pinger,readinessTimeout time.Duration,opti
 	}
 	if cfg.ModerationHandler != nil {
 		cfg.ModerationHandler.MountRoutes(api, cfg.AuthHandler)
+	}
+	if cfg.RegistrationsHandler != nil {
+		cfg.RegistrationsHandler.MountRoutes(api, cfg.AuthHandler)
 	}
 	r.Mount(APIPrefix,api)
 	r.NotFound(func(w http.ResponseWriter,r *http.Request){writeError(w,r,http.StatusNotFound,"not_found","The requested resource was not found.",nil)})
