@@ -225,7 +225,7 @@ export function OrganizerPage() {
             </p>
           </div>
           {organizationID && !formOpen && (
-            <Button onClick={openCreate> disabled={loading || formLoading || actionID !== null} className="gap-2">
+            <Button onClick={openCreate} disabled={loading || formLoading || actionID !== null} className="gap-2">
               <CalendarPlus className="size-4" aria-hidden="true" /> Создать мероприятие
             </Button>
           )}
