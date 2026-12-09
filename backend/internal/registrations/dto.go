@@ -13,6 +13,7 @@ type RegistrationDTO struct {
 	CreatedAt   time.Time  `json:"createdAt"`
 	UpdatedAt   time.Time  `json:"updatedAt"`
 	CancelledAt *time.Time `json:"cancelledAt"`
+	Attended    bool       `json:"attended"`
 }
 
 type EventSummaryDTO struct {
@@ -25,13 +26,15 @@ type EventSummaryDTO struct {
 }
 
 type MyRegistrationDTO struct {
-	ID          string          `json:"id"`
-	EventID     string          `json:"eventId"`
-	Status      Status          `json:"status"`
-	CreatedAt   time.Time       `json:"createdAt"`
-	UpdatedAt   time.Time       `json:"updatedAt"`
-	CancelledAt *time.Time      `json:"cancelledAt"`
-	Event       EventSummaryDTO `json:"event"`
+	ID              string          `json:"id"`
+	EventID         string          `json:"eventId"`
+	Status          Status          `json:"status"`
+	CreatedAt       time.Time       `json:"createdAt"`
+	UpdatedAt       time.Time       `json:"updatedAt"`
+	CancelledAt     *time.Time      `json:"cancelledAt"`
+	Attended        bool            `json:"attended"`
+	ReviewSubmitted bool            `json:"reviewSubmitted"`
+	Event           EventSummaryDTO `json:"event"`
 }
 
 type StudentDTO struct {
@@ -58,6 +61,7 @@ func toRegistrationDTO(item Registration) RegistrationDTO {
 	return RegistrationDTO{
 		ID: item.ID, EventID: item.EventID, Status: item.Status,
 		CreatedAt: item.CreatedAt, UpdatedAt: item.UpdatedAt, CancelledAt: item.CancelledAt,
+		Attended: item.Attended,
 	}
 }
 
@@ -66,6 +70,7 @@ func toMyRegistrationDTO(item MyRegistration) MyRegistrationDTO {
 		ID: item.Registration.ID, EventID: item.Registration.EventID,
 		Status: item.Registration.Status, CreatedAt: item.Registration.CreatedAt,
 		UpdatedAt: item.Registration.UpdatedAt, CancelledAt: item.Registration.CancelledAt,
+		Attended: item.Registration.Attended, ReviewSubmitted: item.ReviewSubmitted,
 		Event: EventSummaryDTO{
 			ID: item.Event.ID, Title: item.Event.Title, StartsAt: item.Event.StartsAt,
 			EndsAt: item.Event.EndsAt, Location: item.Event.Location, Status: item.Event.Status,
