@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"net"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -14,8 +15,8 @@ type Config struct {
 	HTTP        HTTPConfig
 	Database    DatabaseConfig
 	Migrations  MigrationsConfig
+	Security    SecurityConfig
 }
-
 type HTTPConfig struct {
 	Host            string
 	Port            int
@@ -24,7 +25,6 @@ type HTTPConfig struct {
 	IdleTimeout     time.Duration
 	ShutdownTimeout time.Duration
 }
-
 type DatabaseConfig struct {
 	Host            string
 	Port            int
@@ -38,28 +38,26 @@ type DatabaseConfig struct {
 	MaxConnLifetime time.Duration
 	MaxConnIdleTime time.Duration
 }
-
-type MigrationsConfig struct {
-	Directory string
+type MigrationsConfig struct{ Directory string }
+type SecurityConfig struct {
+	AllowedOrigins    []string
+	TrustedProxies    []*net.IPNet
+	SessionCookieName string
+	SecureCookies     bool
 }
-
 type lookupEnv func(string) (string, bool)
 
-func Load() (Config, error) {
-	return loadEnv(os.LookupEnv)
-}
+func Load() (Config, error) { return loadEnv(os.LookupEnv) }
 
 func loadEnv(get lookupEnv) (Config, error) {
 	var cfg Config
 	var err error
-
 	cfg.Environment = strings.ToLower(strings.TrimSpace(getOrDefault(get, "APP_ENV", "development")))
 	switch cfg.Environment {
 	case "development", "test", "production":
 	default:
 		return Config{}, fmt.Errorf("APP_ENV must be one of development, test, production")
 	}
-
 	cfg.HTTP.Host = strings.TrimSpace(getOrDefault(get, "BACKEND_HOST", "0.0.0.0"))
 	if cfg.HTTP.Host == "" {
 		return Config{}, fmt.Errorf("BACKEND_HOST must not be empty")
@@ -98,7 +96,6 @@ func loadEnv(get lookupEnv) (Config, error) {
 	if cfg.Database.Password, err = requiredValue(get, "DB_PASSWORD"); err != nil {
 		return Config{}, err
 	}
-
 	cfg.Database.SSLMode = strings.ToLower(strings.TrimSpace(getOrDefault(get, "DB_SSLMODE", "disable")))
 	switch cfg.Database.SSLMode {
 	case "disable", "allow", "prefer", "require", "verify-ca", "verify-full":
@@ -122,21 +119,99 @@ func loadEnv(get lookupEnv) (Config, error) {
 	if minConns > maxConns {
 		return Config{}, fmt.Errorf("DB_MIN_CONNS must not exceed DB_MAX_CONNS")
 	}
-	cfg.Database.MaxConns = int32(maxConns)
-	cfg.Database.MinConns = int32(minConns)
+	cfg.Database.MaxConns, cfg.Database.MinConns = int32(maxConns), int32(minConns)
 	if cfg.Database.MaxConnLifetime, err = durationValue(get, "DB_MAX_CONN_LIFETIME", "1h"); err != nil {
 		return Config{}, err
 	}
 	if cfg.Database.MaxConnIdleTime, err = durationValue(get, "DB_MAX_CONN_IDLE_TIME", "30m"); err != nil {
 		return Config{}, err
 	}
-
 	cfg.Migrations.Directory = strings.TrimSpace(getOrDefault(get, "MIGRATIONS_DIR", "./migrations"))
 	if cfg.Migrations.Directory == "" {
 		return Config{}, fmt.Errorf("MIGRATIONS_DIR must not be empty")
 	}
 
+	cfg.Security.AllowedOrigins, err = originsValue(get, cfg.Environment)
+	if err != nil {
+		return Config{}, err
+	}
+	cfg.Security.TrustedProxies, err = trustedProxyNetworks(get)
+	if err != nil {
+		return Config{}, err
+	}
+	cfg.Security.SecureCookies = cfg.Environment == "production"
+	if cfg.Security.SecureCookies {
+		cfg.Security.SessionCookieName = "__Host-campus_session"
+	} else {
+		cfg.Security.SessionCookieName = "campus_session"
+	}
 	return cfg, nil
+}
+
+func originsValue(get lookupEnv, environment string) ([]string, error) {
+	raw, ok := get("FRONTEND_ORIGINS")
+	if !ok || strings.TrimSpace(raw) == "" {
+		if environment == "production" {
+			return nil, fmt.Errorf("FRONTEND_ORIGINS is required in production")
+		}
+		raw = "http://localhost:5173,http://127.0.0.1:5173"
+	}
+	seen := make(map[string]struct{})
+	var origins []string
+	for _, part := range strings.Split(raw, ",") {
+		origin := strings.TrimSpace(part)
+		if origin == "" {
+			continue
+		}
+		parsed, err := url.Parse(origin)
+		if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" ||
+			parsed.User != nil || parsed.Path != "" || parsed.RawQuery != "" || parsed.Fragment != "" || parsed.String() != origin {
+			return nil, fmt.Errorf("FRONTEND_ORIGINS contains an invalid exact origin")
+		}
+		if environment == "production" && parsed.Scheme != "https" {
+			return nil, fmt.Errorf("FRONTEND_ORIGINS must use HTTPS in production")
+		}
+		if _, exists := seen[origin]; exists {
+			continue
+		}
+		seen[origin] = struct{}{}
+		origins = append(origins, origin)
+	}
+	if len(origins) == 0 {
+		return nil, fmt.Errorf("FRONTEND_ORIGINS must contain at least one exact origin")
+	}
+	return origins, nil
+}
+func trustedProxyNetworks(get lookupEnv) ([]*net.IPNet, error) {
+	raw, ok := get("TRUSTED_PROXIES")
+	if !ok || strings.TrimSpace(raw) == "" {
+		return nil, nil
+	}
+	var networks []*net.IPNet
+	for _, part := range strings.Split(raw, ",") {
+		value := strings.TrimSpace(part)
+		if value == "" {
+			continue
+		}
+		if strings.Contains(value, "/") {
+			_, network, err := net.ParseCIDR(value)
+			if err != nil {
+				return nil, fmt.Errorf("TRUSTED_PROXIES contains an invalid CIDR")
+			}
+			networks = append(networks, network)
+			continue
+		}
+		ip := net.ParseIP(value)
+		if ip == nil {
+			return nil, fmt.Errorf("TRUSTED_PROXIES contains an invalid IP address")
+		}
+		if ipv4 := ip.To4(); ipv4 != nil {
+			networks = append(networks, &net.IPNet{IP: ipv4, Mask: net.CIDRMask(32, 32)})
+		} else {
+			networks = append(networks, &net.IPNet{IP: ip, Mask: net.CIDRMask(128, 128)})
+		}
+	}
+	return networks, nil
 }
 
 func getOrDefault(get lookupEnv, key, fallback string) string {
@@ -146,7 +221,6 @@ func getOrDefault(get lookupEnv, key, fallback string) string {
 	}
 	return value
 }
-
 func requiredValue(get lookupEnv, key string) (string, error) {
 	value, ok := get(key)
 	value = strings.TrimSpace(value)
@@ -155,7 +229,6 @@ func requiredValue(get lookupEnv, key string) (string, error) {
 	}
 	return value, nil
 }
-
 func intValue(get lookupEnv, key, fallback string, min, max int) (int, error) {
 	parsed, err := strconv.Atoi(getOrDefault(get, key, fallback))
 	if err != nil || parsed < min || parsed > max {
@@ -163,7 +236,6 @@ func intValue(get lookupEnv, key, fallback string, min, max int) (int, error) {
 	}
 	return parsed, nil
 }
-
 func durationValue(get lookupEnv, key, fallback string) (time.Duration, error) {
 	parsed, err := time.ParseDuration(getOrDefault(get, key, fallback))
 	if err != nil || parsed <= 0 {

@@ -1,0 +1,221 @@
+package auth
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/Quantum103/Hacss/backend/internal/config"
+)
+
+func testHTTPHandler(t *testing.T) (*Handler, *fakeRepository) {
+	t.Helper()
+	repo := &fakeRepository{user: UserRecord{User: User{ID: "u-1", Email: "known@example.edu", FullName: "Student", Role: RoleStudent}, PasswordHash: "hash:correct-password"}}
+	service, err := NewService(repo, testHasher{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return NewHandler(service, config.SecurityConfig{AllowedOrigins: []string{"http://localhost:5173"}, SessionCookieName: "campus_session"}), repo
+}
+
+func TestLoginSetsHttpOnlyLaxSessionCookie(t *testing.T) {
+	h, _ := testHTTPHandler(t)
+	body := bytes.NewBufferString("{\"email\":\"known@example.edu\",\"password\":\"correct-password\"}")
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", body)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Origin", "http://localhost:5173")
+	rec := httptest.NewRecorder()
+	h.login(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	cookies := rec.Result().Cookies()
+	if len(cookies) != 1 {
+		t.Fatalf("expected one session cookie, got %d", len(cookies))
+	}
+	cookie := cookies[0]
+	if cookie.Name != "campus_session" || cookie.Value == "" || !cookie.HttpOnly || cookie.Secure || cookie.SameSite != http.SameSiteLaxMode || cookie.Path != "/" || cookie.Domain != "" {
+		t.Fatalf("unexpected development cookie: %+v", cookie)
+	}
+	if rec.Header().Get("Cache-Control") != "no-store" {
+		t.Fatal("auth response must not be cached")
+	}
+}
+
+func TestProductionCookieUsesHostPrefixAndSecure(t *testing.T) {
+	service, err := NewService(&fakeRepository{user: UserRecord{User: User{ID: "u", Email: "known@example.edu", Role: RoleStudent}, PasswordHash: "hash:correct-password"}}, testHasher{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := NewHandler(service, config.SecurityConfig{AllowedOrigins: []string{"https://campus.example.edu"}, SessionCookieName: "__Host-campus_session", SecureCookies: true})
+	rec := httptest.NewRecorder()
+	h.setSessionCookie(rec, "secret")
+	cookie := rec.Result().Cookies()[0]
+	if cookie.Name != "__Host-campus_session" || !cookie.Secure || !cookie.HttpOnly || cookie.Path != "/" || cookie.Domain != "" || cookie.SameSite != http.SameSiteLaxMode {
+		t.Fatalf("unexpected production cookie: %+v", cookie)
+	}
+}
+
+func TestLoginUnknownAndWrongPasswordHaveSamePublicError(t *testing.T) {
+	h, _ := testHTTPHandler(t)
+	request := func(email string) *httptest.ResponseRecorder {
+		body := bytes.NewBufferString("{\"email\":\"" + email + "\",\"password\":\"wrong-password\"}")
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", body)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Origin", "http://localhost:5173")
+		rec := httptest.NewRecorder()
+		h.login(rec, req)
+		return rec
+	}
+	unknown, wrong := request("unknown@example.edu"), request("known@example.edu")
+	if unknown.Code != http.StatusUnauthorized || wrong.Code != http.StatusUnauthorized {
+		t.Fatalf("expected both 401, got %d and %d", unknown.Code, wrong.Code)
+	}
+	var a, b map[string]any
+	if err := json.Unmarshal(unknown.Body.Bytes(), &a); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(wrong.Body.Bytes(), &b); err != nil {
+		t.Fatal(err)
+	}
+	codeA := a["error"].(map[string]any)["code"]
+	codeB := b["error"].(map[string]any)["code"]
+	if codeA != codeB || codeA != "invalid_credentials" {
+		t.Fatalf("credential error mismatch: %v / %v", a, b)
+	}
+}
+
+func TestLoginRejectsUnlistedAndMissingOrigin(t *testing.T) {
+	for _, origin := range []string{"", "https://evil.example"} {
+		h, _ := testHTTPHandler(t)
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", bytes.NewBufferString("{\"email\":\"known@example.edu\",\"password\":\"correct-password\"}"))
+		req.Header.Set("Content-Type", "application/json")
+		if origin != "" {
+			req.Header.Set("Origin", origin)
+		}
+		rec := httptest.NewRecorder()
+		h.login(rec, req)
+		if rec.Code != http.StatusForbidden {
+			t.Errorf("origin %q: expected 403, got %d", origin, rec.Code)
+		}
+	}
+}
+
+func TestPublicRegistrationRejectsClientRole(t *testing.T) {
+	h, _ := testHTTPHandler(t)
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/register", bytes.NewBufferString("{\"fullName\":\"Student\",\"group\":\"A-1\",\"email\":\"new@example.edu\",\"password\":\"long-enough-password\",\"role\":\"admin\"}"))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Origin", "http://localhost:5173")
+	rec := httptest.NewRecorder()
+	h.register(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("unknown role property must be rejected, got %d", rec.Code)
+	}
+}
+
+func TestCSRFRotationInvalidatesPreviousToken(t *testing.T) {
+	h, repo := testHTTPHandler(t)
+	first, err := h.service.IssueCSRF(context.Background(), "session-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ok, err := h.service.ValidateCSRF(context.Background(), "session-1", first)
+	if err != nil || !ok {
+		t.Fatalf("first token should be valid: %v %v", ok, err)
+	}
+	second, err := h.service.IssueCSRF(context.Background(), "session-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ok, err = h.service.ValidateCSRF(context.Background(), "session-1", first)
+	if err != nil || ok {
+		t.Fatalf("old token should be invalid: %v %v", ok, err)
+	}
+	ok, err = h.service.ValidateCSRF(context.Background(), "session-1", second)
+	if err != nil || !ok {
+		t.Fatalf("new token should be valid: %v %v", ok, err)
+	}
+	if len(repo.csrfHash) != sha256.Size {
+		t.Fatal("only SHA-256 hash should be stored")
+	}
+}
+
+func TestRequireRolesUsesPrincipalRoleFromContext(t *testing.T) {
+	h, _ := testHTTPHandler(t)
+	req := httptest.NewRequest(http.MethodGet, "/protected", nil)
+	principal := Principal{User: User{ID: "u", Role: RoleStudent}}
+	req = req.WithContext(context.WithValue(req.Context(), principalContextKey, principal))
+	next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
+	rec := httptest.NewRecorder()
+	h.RequireRoles(RoleAdmin)(next).ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("student should not pass admin middleware, got %d", rec.Code)
+	}
+}
+
+type logoutTestRepository struct{ *fakeRepository }
+
+func (r *logoutTestRepository) FindActiveSession(_ context.Context, _ []byte) (SessionRecord, error) {
+	if r.revoked {
+		return SessionRecord{}, ErrInvalidSession
+	}
+	return r.session, nil
+}
+
+func TestLogoutRequiresCSRFAndRevokesSession(t *testing.T) {
+	for _, csrf := range []string{"", "wrong-token"} {
+		base := &fakeRepository{session: SessionRecord{SessionID: "session-1", User: User{ID: "u", Role: RoleStudent}}}
+		repo := &logoutTestRepository{fakeRepository: base}
+		expected := sha256.Sum256([]byte("correct-csrf-token"))
+		repo.csrfHash = expected[:]
+		service, err := NewService(repo, testHasher{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		h := NewHandler(service, config.SecurityConfig{AllowedOrigins: []string{"http://localhost:5173"}, SessionCookieName: "campus_session"})
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/logout", nil)
+		req.AddCookie(&http.Cookie{Name: "campus_session", Value: "session-token"})
+		req.Header.Set("Origin", "http://localhost:5173")
+		if csrf != "" {
+			req.Header.Set("X-CSRF-Token", csrf)
+		}
+		rec := httptest.NewRecorder()
+		h.Authentication(h.RequireCSRF(http.HandlerFunc(h.logout))).ServeHTTP(rec, req)
+		if rec.Code != http.StatusForbidden {
+			t.Errorf("csrf %q: expected 403, got %d", csrf, rec.Code)
+		}
+		if repo.revoked {
+			t.Errorf("csrf %q: session was revoked unexpectedly", csrf)
+		}
+	}
+
+	base := &fakeRepository{session: SessionRecord{SessionID: "session-2", User: User{ID: "u", Role: RoleStudent}}}
+	repo := &logoutTestRepository{fakeRepository: base}
+	expected := sha256.Sum256([]byte("correct-csrf-token"))
+	repo.csrfHash = expected[:]
+	service, err := NewService(repo, testHasher{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := NewHandler(service, config.SecurityConfig{AllowedOrigins: []string{"http://localhost:5173"}, SessionCookieName: "campus_session"})
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/logout", nil)
+	req.AddCookie(&http.Cookie{Name: "campus_session", Value: "session-token"})
+	req.Header.Set("Origin", "http://localhost:5173")
+	req.Header.Set("X-CSRF-Token", "correct-csrf-token")
+	rec := httptest.NewRecorder()
+	h.Authentication(h.RequireCSRF(http.HandlerFunc(h.logout))).ServeHTTP(rec, req)
+	if rec.Code != http.StatusNoContent || !repo.revoked {
+		t.Fatalf("logout failed: status=%d revoked=%v body=%s", rec.Code, repo.revoked, rec.Body.String())
+	}
+	cleared := rec.Result().Cookies()
+	if len(cleared) != 1 || cleared[0].MaxAge != -1 || cleared[0].Value != "" {
+		t.Fatalf("session cookie was not cleared: %+v", cleared)
+	}
+	if _, err := service.Authenticate(context.Background(), "session-token"); err != ErrInvalidSession {
+		t.Fatalf("revoked session remained usable: %v", err)
+	}
+}

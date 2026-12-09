@@ -1,0 +1,15 @@
+package auth
+
+import "errors"
+
+var (
+	ErrNotFound           = errors.New("record not found")
+	ErrEmailAlreadyExists = errors.New("email already exists")
+	ErrInvalidSession     = errors.New("session is invalid")
+	ErrInvalidCSRF        = errors.New("csrf token is invalid")
+	ErrInvalidCredentials = errors.New("credentials are invalid")
+)
+
+type ValidationError struct{ Fields map[string]string }
+
+func (e *ValidationError) Error() string { return "request validation failed" }

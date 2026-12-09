@@ -92,7 +92,7 @@ Production: `__Host-campus_session`; атрибуты `HttpOnly; Secure; SameSit
 
 На каждую сессию генерируется отдельный CSRF token; в БД только SHA-256 hash. После login/register клиент вызывает `GET /auth/csrf`; затем отправляет токен в заголовке `X-CSRF-Token` для всех authenticated state-changing запросов. Хранить токен только в памяти приложения, не в localStorage и не в HttpOnly cookie. Backend сравнивает hash constant-time и проверяет Origin по точному allowlist.
 
-Login/register также требуют Origin validation, даже когда session ещё нет. SameSite=Lax — дополнительная защита, не замена CSRF. CORS credentials допускается только с точными разрешёнными origin, wildcard запрещён.
+Login/register также требуют Origin validation, даже когда session ещё нет. Origin обязателен и сравнивается с точным allowlist FRONTEND_ORIGINS; Referer не является fallback. IP для rate limiting берётся из RemoteAddr; X-Forwarded-For учитывается только когда непосредственный peer входит в TRUSTED_PROXIES (список IP/CIDR), цепочка разбирается справа налево. SameSite=Lax — дополнительная защита, не замена CSRF. CORS credentials допускается только с точными разрешёнными origin, wildcard запрещён. Login ограничен 10 попытками на IP за 15 минут, register — 5 попытками на IP за час; лимитер in-memory действует на один экземпляр backend.
 
 ### 2.3 Клиентская инициализация
 
@@ -107,6 +107,7 @@ Login/register также требуют Origin validation, даже когда 
   "id": "0fa7ff0e-1bf5-4d7f-9f93-bfcacb7bd3ac",
   "email": "student@example.edu",
   "fullName": "Иван Иванов",
+  "group": "ИС-21",
   "role": "student",
   "createdAt": "2026-12-09T08:00:00Z"
 }
@@ -166,11 +167,12 @@ Request:
 {
   "email": "student@example.edu",
   "password": "a-long-password-value",
-  "fullName": "Иван Иванов"
+  "fullName": "Иван Иванов",
+  "group": "ИС-21"
 }
 ```
 
-Правила: email trim/lowercase; password 12–128 символов; fullName 1–120 символов после trim. Поле role не принимается. Сервер всегда создаёт student, создаёт session, выставляет cookie. Ответ `201`:
+Правила: email trim/lowercase; password 12–128 символов; fullName 1–120 символов после trim; group обязателен и имеет длину 1–64 символа после trim. Поля role и studentGroup не принимаются: клиент передаёт именно group, а сервер всегда создаёт student. Создание пользователя и session выполняется одной транзакцией; сервер выставляет cookie. Неизвестные поля JSON отклоняются. Ответ `201`:
 
 ```json
 { "data": { "user": { "id": "0fa7ff0e-1bf5-4d7f-9f93-bfcacb7bd3ac", "email": "student@example.edu", "fullName": "Иван Иванов", "role": "student", "createdAt": "2026-12-09T08:00:00Z" } } }
@@ -215,11 +217,11 @@ Query parameters:
 
 ### GET /auth/me
 
-Ответ `200 { "data": { "user": User } }`. Роль должна читаться из users на Backend при авторизации запроса.
+Ответ `200 { "data": { "user": User } }`. User содержит `group` (для organizer/admin может быть `null`). Роль должна читаться из users на Backend при авторизации каждого запроса.
 
 ### GET /auth/csrf
 
-Ответ `200 { "data": { "csrfToken": "base64url-random-token" } }`; `Cache-Control: no-store`.
+Ответ `200 { "data": { "csrfToken": "base64url-random-token" } }`; `Cache-Control: no-store`. При каждом вызове сервер генерирует новый CSRF token и заменяет его SHA-256 hash в текущей записи session. Предыдущий CSRF token сразу перестаёт действовать; клиент должен хранить полученное значение только в памяти.
 
 ### POST /auth/logout
 
@@ -232,6 +234,7 @@ Query parameters:
 | POST | `/api/v1/events/{eventID}/registrations` | Регистрация на событие | student + CSRF |
 | DELETE | `/api/v1/events/{eventID}/registrations/me` | Отмена своей регистрации | student + CSRF |
 | GET | `/api/v1/me/registrations` | Мои регистрации | student |
+| GET | `/api/v1/events/{eventID}/registrations/me` | Статус своей регистрации на мероприятие | student |
 
 ### 6.1 POST /events/{eventID}/registrations
 
@@ -250,7 +253,11 @@ Body отсутствует; student ID берётся из session, а не о�
 
 Отменяет только собственную active регистрацию текущего студента, только если `starts_at > clock_timestamp()` после получения event lock. Не использовать transaction_timestamp() для проверки после ожидания блокировки. Выставляет cancelled и cancelledAt. При отсутствии active записи — 404 `registration_not_found`. Рекомендуемый ответ 200 с Registration.
 
-### 6.3 GET /me/registrations
+### 6.3 GET /events/{eventID}/registrations/me
+
+Возвращает только последнюю собственную регистрацию текущего студента на указанное мероприятие. Ответ: `200 { "data": Registration }`; если собственной регистрации нет — `200 { "data": null }`. Endpoint не возвращает список участников, количество регистраций или сведения о других студентах.
+
+### 6.4 GET /me/registrations
 
 Query: page, pageSize, optional status=active|cancelled, sort=createdAt, order=asc|desc. Всегда фильтровать по текущему user ID. Возвращать только его записи + краткий event.
 
@@ -319,6 +326,7 @@ Query: page, pageSize, status=active|cancelled (default active), sort=createdAt,
   "student": {
     "id": "0fa7ff0e-1bf5-4d7f-9f93-bfcacb7bd3ac",
     "fullName": "Иван Иванов",
+    "group": "ИС-21",
     "email": "student@example.edu"
   }
 }
@@ -328,7 +336,7 @@ Email другого студента доступен только органи
 
 ### 7.6 GET /organizer/events/{eventID}/registrations/export.csv
 
-Только owner. Query status=active|cancelled, default active. Колонки: student_name, email, status, registered_at, cancelled_at.
+Только owner. Query status=active|cancelled, default active. Колонки: student_name, student_group, email, event_title, status, registered_at, cancelled_at. Обязательные поля задачи включены; status и cancelled_at экспортируются дополнительно.
 
 Excel/CSV правила:
 
@@ -353,6 +361,8 @@ Excel/CSV правила:
 | POST | `/api/v1/admin/events/{eventID}/approve` | Одобрить pending | admin + CSRF |
 | POST | `/api/v1/admin/events/{eventID}/reject` | Отклонить pending | admin + CSRF |
 | GET | `/api/v1/admin/events/{eventID}/moderation-logs` | История переходов | admin |
+| GET | `/api/v1/admin/events/{eventID}/registrations` | Участники любого мероприятия | admin |
+| GET | `/api/v1/admin/events/{eventID}/registrations/export.csv` | CSV участников любого мероприятия | admin |
 
 ### 8.1 GET /admin/events
 
@@ -382,6 +392,14 @@ reason обязателен и не пустой после trim. В транз�
 
 Только admin. Query: `page`, `pageSize` (общие ограничения), `sort=createdAt`, `order=asc|desc` (default asc). История содержит id, actorUserId, actorRole, fromStatus, toStatus, comment, createdAt; сортировка стабильна по createdAt и id. Только чтение; обычный API не меняет и не удаляет журнальные записи.
 
+### 8.5 GET /admin/events/{eventID}/registrations
+
+Только admin. Query и ответ полностью совпадают с `GET /organizer/events/{eventID}/registrations`: page, pageSize, status=active|cancelled (default active), sort=createdAt, order=asc|desc. Возвращается тот же Participant DTO и тот же paginated envelope (включая ФИО, группу, email, статус, дату регистрации и дату отмены). Администратор может просматривать участников любого существующего мероприятия; неизвестный eventID возвращает 404.
+
+### 8.6 GET /admin/events/{eventID}/registrations/export.csv
+
+Только admin. Экспорт участников любого существующего мероприятия. Проверки формата CSV, фильтр status и заголовки ответа совпадают с organizer CSV export. Используется тот же набор CSV-колонок и тот же механизм защиты от Formula Injection.
+
 ## 9. Матрица доступа
 
 | Route group | Public | student | organizer | admin |
@@ -389,10 +407,10 @@ reason обязателен и не пустой после trim. В транз�
 | POST auth/register, POST auth/login | Да | Да | Да | Да |
 | GET public events/event detail approved | Да | Да | Да | Да |
 | GET auth/me, GET auth/csrf, POST auth/logout | Нет | Да | Да | Да |
-| GET me/registrations | Нет | Да | Нет | Нет |
+| GET me/registrations, GET events/{id}/registrations/me | Нет | Да | Нет | Нет |
 | POST/DELETE events/{id}/registrations | Нет | Да | Нет | Нет |
 | /organizer/events/** | Нет | Нет | Только свои | Нет |
-| /admin/events/** | Нет | Нет | Нет | Да |
+| /admin/events/** (включая registrations и export.csv) | Нет | Нет | Нет | Да |
 
 Admin не получает права регистрироваться как student; отдельного admin registration endpoint нет. Организаторские ownership checks выполняются в каждой операции чтения/изменения/экспорта.
 
