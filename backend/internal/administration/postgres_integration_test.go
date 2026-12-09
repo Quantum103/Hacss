@@ -383,7 +383,6 @@ func TestAdminOrganizationGroupAndCuratorManagement(t *testing.T) {
 	}
 }
 
-
 func TestAdminCreatesCuratorAndCuratorCanSignInByFullName(t *testing.T) {
 	f := newTestFixture(t)
 	password := "curator-password-123"

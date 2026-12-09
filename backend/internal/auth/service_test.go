@@ -144,7 +144,7 @@ func TestLoginUsesSameCredentialFailureForUnknownAndWrongPassword(t *testing.T) 
 }
 func TestCuratorCanLoginUsingFullNameAndPassword(t *testing.T) {
 	repo := &fakeRepository{user: UserRecord{
-		User: User{ID: "curator-1", FullName: "Иван Иванов", Role: RoleCurator},
+		User:         User{ID: "curator-1", FullName: "Иван Иванов", Role: RoleCurator},
 		PasswordHash: "hash:curator-password",
 	}}
 	s := newTestService(t, repo)
