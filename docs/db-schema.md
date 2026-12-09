@@ -163,7 +163,7 @@ CREATE TABLE users (
     CONSTRAINT users_full_name_length CHECK (char_length(full_name) BETWEEN 1 AND 120),
     CONSTRAINT users_student_group_length CHECK (student_group IS NULL OR char_length(btrim(student_group)) BETWEEN 1 AND 64),
     CONSTRAINT users_student_group_required CHECK (role <> 'student' OR student_group IS NOT NULL),
-    CONSTRAINT users_role_allowed CHECK (role IN ('student', 'organizer', 'admin'))
+    CONSTRAINT users_role_allowed CHECK (role IN ('student', 'organizer', 'curator', 'admin'))
 );
 
 CREATE TABLE sessions (

@@ -63,7 +63,7 @@ CREATE INDEX curator_group_assignments_curator_idx
     ON curator_group_assignments (curator_id, created_at DESC);
 
 -- Invitation tokens are random, one-use bearer secrets. Only SHA-256 hashes
--- are stored; creation/consumption HTTP flows are introduced in later phases.
+-- are stored. Creation and consumption HTTP flows are introduced in later phases.
 CREATE TABLE organizer_invites (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     organization_id uuid NOT NULL REFERENCES organizations(id) ON DELETE RESTRICT,
