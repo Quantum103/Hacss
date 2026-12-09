@@ -18,11 +18,11 @@ import (
 const APIPrefix = "/api/v1"
 
 type RouterOptions struct {
-	AllowedOrigins       []string
-	AuthHandler          *auth.Handler
-	EventsHandler        *events.Handler
-	ModerationHandler    *moderation.Handler
-	RegistrationsHandler *registrations.Handler
+	AllowedOrigins        []string
+	AuthHandler           *auth.Handler
+	EventsHandler         *events.Handler
+	ModerationHandler     *moderation.Handler
+	RegistrationsHandler  *registrations.Handler
 	AdministrationHandler *administration.Handler
 }
 

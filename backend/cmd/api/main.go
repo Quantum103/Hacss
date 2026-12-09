@@ -109,10 +109,10 @@ func run() error {
 	server := &http.Server{
 		Addr: address,
 		Handler: httpserver.NewRouter(logger, pool, cfg.Database.ConnectTimeout, httpserver.RouterOptions{
-			AllowedOrigins:       cfg.Security.AllowedOrigins,
-			AuthHandler:          authHandler,
-			EventsHandler:        eventHandler,
-			ModerationHandler:    moderationHandler,
+			AllowedOrigins:        cfg.Security.AllowedOrigins,
+			AuthHandler:           authHandler,
+			EventsHandler:         eventHandler,
+			ModerationHandler:     moderationHandler,
 			RegistrationsHandler:  registrationHandler,
 			AdministrationHandler: administrationHandler,
 		}),

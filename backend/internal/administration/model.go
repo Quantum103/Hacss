@@ -17,12 +17,12 @@ type CuratorSummary struct {
 }
 
 type StudentGroup struct {
-	ID          string          `json:"id"`
-	Name        string          `json:"name"`
-	StudentCount int            `json:"studentCount"`
-	Curator     *CuratorSummary `json:"curator"`
-	CreatedAt   time.Time       `json:"createdAt"`
-	UpdatedAt   time.Time       `json:"updatedAt"`
+	ID           string          `json:"id"`
+	Name         string          `json:"name"`
+	StudentCount int             `json:"studentCount"`
+	Curator      *CuratorSummary `json:"curator"`
+	CreatedAt    time.Time       `json:"createdAt"`
+	UpdatedAt    time.Time       `json:"updatedAt"`
 }
 
 type Curator struct {
