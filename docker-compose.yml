@@ -85,7 +85,7 @@ services:
     image: ollama/ollama:0.40.21
     environment:
       OLLAMA_HOST: http://qwen:11434
-    command: ["pull", "${QWEN_MODEL:-qwen2.5:3b}"]
+    command: ["pull", "${QWEN_MODEL:-qwen2.5:1.5b}"]
     depends_on:
       qwen:
         condition: service_healthy
@@ -99,7 +99,7 @@ services:
       dockerfile: Dockerfile
     environment:
       <<: *backend-environment
-      QWEN_MODEL: ${QWEN_MODEL:-qwen2.5:3b}
+      QWEN_MODEL: ${QWEN_MODEL:-qwen2.5:1.5b}
       VK_TOKEN: ${VK_TOKEN:-}
       VK_GROUP_ID: ${VK_GROUP_ID:-}
       CAMPUS_PUBLIC_URL: ${CAMPUS_PUBLIC_URL:-}
