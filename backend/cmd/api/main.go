@@ -161,6 +161,7 @@ func run() error {
 		Handler: httpserver.NewRouter(logger, pool, cfg.Database.ConnectTimeout, httpserver.RouterOptions{
 			DemoLogin:              cfg.Environment == "development",
 			AllowedOrigins:         cfg.Security.AllowedOrigins,
+			TrustedProxies:         cfg.Security.TrustedProxies,
 			AuthHandler:            authHandler,
 			EventsHandler:          eventHandler,
 			ModerationHandler:      moderationHandler,

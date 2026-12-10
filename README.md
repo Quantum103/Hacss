@@ -25,7 +25,7 @@ openssl rand -hex 32
 
 Не используйте пароль из .env.example и не добавляйте настоящий файл .env в Git. Если порт PostgreSQL на компьютере занят, измените только POSTGRES_HOST_PORT (например, на 55432). Внутри Docker-сети PostgreSQL по-прежнему доступен backend на порту 5432.
 
-FRONTEND_ORIGINS должен в точности совпадать с origin в адресной строке браузера. `CAMPUS_DOCKER_SUBNET`, `FRONTEND_PROXY_IP` и `TRUSTED_PROXIES` задают приватную Compose-сеть и точный IP Nginx-контейнера: не расширяйте доверенный список прокси до произвольных внешних адресов. При изменении FRONTEND_HOST_PORT обновите его, например на http://localhost:8082.
+`FRONTEND_ORIGINS` задаёт точный список разрешённых origin для cross-origin frontend-клиентов; в production он обязателен, wildcard `*` не допускается. Запросы с того же сайта распознаются отдельно по `Host` и схеме соединения. Если приложение работает за Nginx, схема из `X-Forwarded-Proto` учитывается только от адресов из `TRUSTED_PROXIES`. `CAMPUS_DOCKER_SUBNET`, `FRONTEND_PROXY_IP` и `TRUSTED_PROXIES` задают приватную Compose-сеть и точный IP Nginx-контейнера: не расширяйте доверенный список прокси до произвольных внешних адресов. При изменении FRONTEND_HOST_PORT обновите origin, например на http://localhost:8082.
 
 ### Запуск
 
