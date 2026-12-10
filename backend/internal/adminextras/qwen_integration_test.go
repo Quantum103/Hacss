@@ -28,7 +28,7 @@ func TestQwenReportUsesLocalModelWithoutCloudCredentialsAndRemainsAvailableAfter
 			!strings.Contains(requestBody, "Отличная практика") ||
 			!strings.Contains(requestBody, "qwen2.5:1.5b") ||
 			!strings.Contains(requestBody, "НИКОГДА не выводи ход рассуждений") ||
-			!strings.Contains(requestBody, "только один корректный JSON-объект") ||
+			!strings.Contains(requestBody, "ТОЛЬКО один корректный JSON-объект") ||
 			!strings.Contains(requestBody, "json_object") ||
 			strings.Contains(requestBody, fixture.studentID) {
 			t.Errorf("unexpected local Qwen request or missing no-reasoning JSON instructions")
