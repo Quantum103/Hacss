@@ -99,7 +99,7 @@ services:
       dockerfile: Dockerfile
     environment:
       <<: *backend-environment
-      QWEN_MODEL: ${QWEN_MODEL:-qwen2.5:1.5b}
+      QWEN_MODEL: ${LOCAL_QWEN_MODEL:-qwen2.5:1.5b}
       VK_TOKEN: ${VK_TOKEN:-}
       VK_GROUP_ID: ${VK_GROUP_ID:-}
       CAMPUS_PUBLIC_URL: ${CAMPUS_PUBLIC_URL:-}
