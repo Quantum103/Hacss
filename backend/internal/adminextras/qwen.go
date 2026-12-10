@@ -160,7 +160,7 @@ func qwenPublicError(err error) (string, string) {
 		case http.StatusUnauthorized, http.StatusForbidden:
 			return "qwen_local_access_denied", "Локальный сервис Qwen отклонил запрос. Проверьте настройки контейнера и внутренней сети Docker."
 		case http.StatusNotFound:
-			return "qwen_model_not_found", "Локальная модель Qwen не найдена. Проверьте завершение загрузки в сервисе qwen-model-init."
+			return "qwen_model_not_found", "Локальная модель Qwen не найдена. Дождитесь, пока загрузка модели завершится в сервисе qwen-model-init."
 		case http.StatusTooManyRequests:
 			return "qwen_busy", "Локальная Qwen сейчас обрабатывает другие запросы. Повторите попытку позже."
 		case http.StatusBadRequest:
