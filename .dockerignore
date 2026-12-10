@@ -1,0 +1,16 @@
+node_modules
+dist
+dist-integration
+artifacts
+playwright-report
+test-results
+coverage
+.env
+.env.*
+.git
+backend/*
+!backend/internal
+backend/internal/*
+!backend/internal/demo
+backend/internal/demo/*
+!backend/internal/demo/activities.json

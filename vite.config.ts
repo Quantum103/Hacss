@@ -53,7 +53,10 @@ export default defineConfig(({ mode }) => ({
   ],
   publicDir: mode === 'development' ? 'public' : false,
   build: { outDir: mode === 'integration' ? 'dist-integration' : 'dist' },
-  server: { port: 5173, strictPort: true },
+  server: {
+    port: 5173, strictPort: true,
+    proxy: mode === 'integration' ? { '/api': process.env.CAMPUS_BACKEND_URL ?? 'http://127.0.0.1:8080' } : undefined,
+  },
   preview: { port: 4173, strictPort: true },
   test: { include: ['tests/unit/**/*.test.ts', 'tests/integration/**/*.test.ts'] },
 }))
