@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-func TestQwenReportUsesEventReviewsAndRemainsAvailableAfterProviderFailure(t *testing.T) {
+func TestQwenReportUsesLocalModelWithoutCloudCredentialsAndRemainsAvailableAfterFailure(t *testing.T) {
 	fixture := newExtrasFixture(t)
 	eventID := fixture.addEvent(t, "Completed event", "approved", time.Now().Add(-time.Hour))
 	registrationID := fixture.addRegistration(t, eventID, fixture.studentID, "active", true)
@@ -23,9 +23,11 @@ func TestQwenReportUsesEventReviewsAndRemainsAvailableAfterProviderFailure(t *te
 	providerErrorBody := ""
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
-		if r.URL.Path != "/chat/completions" || r.Header.Get("Authorization") != "Bearer integration-test" ||
-			!strings.Contains(string(body), "Отличная практика") || strings.Contains(string(body), fixture.studentID) {
-			t.Errorf("unexpected outgoing review request")
+		if r.URL.Path != "/chat/completions" || r.Header.Get("Authorization") != "" ||
+			!strings.Contains(string(body), "Отличная практика") ||
+			!strings.Contains(string(body), "qwen2.5:3b") ||
+			strings.Contains(string(body), fixture.studentID) {
+			t.Errorf("unexpected local Qwen request")
 		}
 		if providerStatus != http.StatusOK {
 			w.WriteHeader(providerStatus)
@@ -39,8 +41,9 @@ func TestQwenReportUsesEventReviewsAndRemainsAvailableAfterProviderFailure(t *te
 		})
 	}))
 	defer provider.Close()
-	t.Setenv("DASHSCOPE_API_KEY", "integration-test")
+	t.Setenv("DASHSCOPE_API_KEY", "")
 	t.Setenv("QWEN_BASE_URL", provider.URL)
+	t.Setenv("QWEN_MODEL", "qwen2.5:3b")
 	path := "/events/" + eventID + "/review-report"
 	organizerCookie, organizerCSRF := extrasCreateSession(t, fixture.pool, fixture.organizerID)
 	for _, actor := range []struct{ cookie, csrf string }{
@@ -48,30 +51,23 @@ func TestQwenReportUsesEventReviewsAndRemainsAvailableAfterProviderFailure(t *te
 	} {
 		res := fixture.request(http.MethodPost, path, "", actor.cookie, actor.csrf)
 		if res.Code != http.StatusOK || !strings.Contains(res.Body.String(), "Студенту понравилась практика.") {
-			t.Fatalf("report generation failed: %d %s", res.Code, res.Body.String())
+			t.Fatalf("local report generation failed without an API key: %d %s", res.Code, res.Body.String())
 		}
 	}
-	t.Setenv("DASHSCOPE_API_KEY", "")
-	if res := fixture.request(http.MethodPost, path, "", organizerCookie, organizerCSRF); res.Code != http.StatusServiceUnavailable ||
-		!strings.Contains(res.Body.String(), "qwen_not_configured") ||
-		!strings.Contains(res.Body.String(), "DASHSCOPE_API_KEY") {
-		t.Fatalf("expected actionable missing-key error: %d %s", res.Code, res.Body.String())
-	}
 
-	t.Setenv("DASHSCOPE_API_KEY", "integration-test")
-	providerStatus = http.StatusUnauthorized
-	providerErrorBody = `{"error":{"code":"invalid_api_key","type":"authentication_error","message":"Incorrect API key provided."}}`
+	providerStatus = http.StatusNotFound
+	providerErrorBody = `{"error":"model 'qwen2.5:3b' not found, try pulling it first"}`
 	if res := fixture.request(http.MethodPost, path, "", organizerCookie, organizerCSRF); res.Code != http.StatusServiceUnavailable ||
-		!strings.Contains(res.Body.String(), "qwen_auth_failed") ||
-		!strings.Contains(res.Body.String(), "одному региону") ||
-		strings.Contains(res.Body.String(), "Incorrect API key provided") {
-		t.Fatalf("expected safe region-specific authentication error: %d %s", res.Code, res.Body.String())
+		!strings.Contains(res.Body.String(), "qwen_model_not_found") ||
+		!strings.Contains(res.Body.String(), "загрузка") ||
+		strings.Contains(res.Body.String(), "try pulling it first") {
+		t.Fatalf("expected safe local-model-not-found error: %d %s", res.Code, res.Body.String())
 	}
 	providerStatus = http.StatusOK
 	providerErrorBody = ""
 	if res := fixture.request(http.MethodGet, path, "", organizerCookie, ""); res.Code != http.StatusOK ||
 		!strings.Contains(res.Body.String(), "Студенту понравилась практика.") {
-		t.Fatalf("saved report unavailable: %d %s", res.Code, res.Body.String())
+		t.Fatalf("saved report unavailable after local model failure: %d %s", res.Code, res.Body.String())
 	}
 	if res := fixture.request(http.MethodGet, path, "", fixture.studentCookie, ""); res.Code != http.StatusForbidden {
 		t.Fatalf("student obtained report: %d", res.Code)
