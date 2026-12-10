@@ -29,7 +29,7 @@ func TestQwenReportUsesEventReviewsAndRemainsAvailableAfterProviderFailure(t *te
 		}
 		if providerStatus != http.StatusOK {
 			w.WriteHeader(providerStatus)
-			_, _ = io.Write([]byte(providerErrorBody))
+			_, _, _ = w.Write([]byte(providerErrorBody))
 			return
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{
