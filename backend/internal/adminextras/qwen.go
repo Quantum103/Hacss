@@ -102,7 +102,6 @@ func (h *Handler) qwenReviews(w http.ResponseWriter, r *http.Request) {
 	writeData(w, http.StatusOK, report)
 }
 
-
 var errQwenAPIKeyMissing = errors.New("DASHSCOPE_API_KEY is not configured in the backend environment")
 
 type qwenProviderError struct {
