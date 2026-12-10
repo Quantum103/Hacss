@@ -85,3 +85,57 @@ func TestQwenReportUsesLocalModelWithoutCloudCredentialsAndRemainsAvailableAfter
 		t.Fatalf("unrelated organizer obtained report: %d", res.Code)
 	}
 }
+
+func TestQwenGlobalReportAnalyzesReviewsAcrossAllEvents(t *testing.T) {
+	fixture := newExtrasFixture(t)
+	firstEvent := fixture.addEvent(t, "First event", "approved", time.Now().Add(-time.Hour))
+	secondEvent := fixture.addEvent(t, "Second event", "approved", time.Now().Add(-time.Hour))
+	firstRegistration := fixture.addRegistration(t, firstEvent, fixture.studentID, "active", true)
+	secondRegistration := fixture.addRegistration(t, secondEvent, fixture.studentID, "active", true)
+	if _, err := fixture.pool.Exec(context.Background(),
+		"INSERT INTO event_reviews (registration_id,rating,advantages,disadvantages,wishes) VALUES ($1,5,'Понравилась музыка','','Добавить басы')", firstRegistration); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixture.pool.Exec(context.Background(),
+		"INSERT INTO event_reviews (registration_id,rating,advantages,disadvantages,wishes) VALUES ($1,4,'Хорошая организация','Больше времени на вопросы','Добавить обсуждение')", secondRegistration); err != nil {
+		t.Fatal(err)
+	}
+
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		requestBody := string(body)
+		if r.URL.Path != "/chat/completions" ||
+			!strings.Contains(requestBody, "Понравилась музыка") ||
+			!strings.Contains(requestBody, "Хорошая организация") ||
+			!strings.Contains(requestBody, "Добавить обсуждение") {
+			t.Errorf("global Qwen request did not contain every event's review data")
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []any{map[string]any{"message": map[string]string{
+				"content": `{"sentiment":"положительная","themes":["музыка"],"summary":"Отзывы в целом положительные.","issues":["добавить обсуждение"]}`,
+			}}},
+		})
+	}))
+	defer provider.Close()
+	t.Setenv("QWEN_BASE_URL", provider.URL)
+	t.Setenv("QWEN_MODEL", "qwen2.5:1.5b")
+
+	response := fixture.request(http.MethodPost, "/admin/reviews/report", "", fixture.adminCookie, fixture.adminCSRF)
+	body := response.Body.String()
+	if response.Code != http.StatusOK ||
+		!strings.Contains(body, `"totalReviews":2`) ||
+		!strings.Contains(body, `"eventCount":2`) ||
+		!strings.Contains(body, `"averageRating":4.5`) ||
+		!strings.Contains(body, "Добавить басы") ||
+		!strings.Contains(body, "Больше времени на вопросы") {
+		t.Fatalf("global report must include all reviews and aggregate statistics: %d %s", response.Code, body)
+	}
+
+	organizerCookie, organizerCSRF := extrasCreateSession(t, fixture.pool, fixture.organizerID)
+	if response := fixture.request(http.MethodPost, "/admin/reviews/report", "", organizerCookie, organizerCSRF); response.Code != http.StatusForbidden {
+		t.Fatalf("organizer obtained college-wide review report: %d", response.Code)
+	}
+	if response := fixture.request(http.MethodPost, "/admin/reviews/report", "", fixture.studentCookie, fixture.studentCSRF); response.Code != http.StatusForbidden {
+		t.Fatalf("student obtained college-wide review report: %d", response.Code)
+	}
+}

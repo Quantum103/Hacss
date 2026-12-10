@@ -323,7 +323,20 @@ function mapHistory(items: { id: string; toStatus: string; comment: string | nul
 
 export type EventReview = { rating: number; advantages: string; disadvantages: string; wishes: string }
 
-type ReviewReport = { sentiment: string; themes: string[]; summary: string; issues: string[] }
+export type ReviewRatingCount = { rating: number; count: number }
+export type ReviewStatistics = {
+  totalReviews: number
+  eventCount: number
+  averageRating: number
+  ratingDistribution: ReviewRatingCount[]
+}
+export type ReviewReport = {
+  sentiment: string
+  themes: string[]
+  summary: string
+  issues: string[]
+  statistics?: ReviewStatistics
+}
 
 export const api = {
   async downloadCertificate(id: string): Promise<void> {
@@ -351,6 +364,11 @@ export const api = {
   async generateReviewReport(id: string): Promise<ReviewReport> {
     const response = await request<ReviewReport>(`/events/${encodeURIComponent(id)}/review-report`, { method: 'POST', csrf: true })
     if (!response?.data) fail(502, 'invalid_response', 'Сервер не вернул отчёт.')
+    return response.data
+  },
+  async generateAllReviewsReport(): Promise<ReviewReport> {
+    const response = await request<ReviewReport>('/admin/reviews/report', { method: 'POST', csrf: true })
+    if (!response?.data) fail(502, 'invalid_response', 'Сервер не вернул общую статистику отзывов.')
     return response.data
   },
   async me(signal?: AbortSignal): Promise<User | null> {
