@@ -54,7 +54,7 @@ func TestQwenReportUsesLocalModelWithoutCloudCredentialsAndRemainsAvailableAfter
 		{fixture.adminCookie, fixture.adminCSRF}, {organizerCookie, organizerCSRF},
 	} {
 		res := fixture.request(http.MethodPost, path, "", actor.cookie, actor.csrf)
-		if res.Code != http.StatusOK || !strings.Contains(res.Body.String(), "Студенту понравилась практика.") ||
+		if res.Code != http.StatusOK || !strings.Contains(res.Body.String(), "Проверено отзывов: 1.") ||
 			!strings.Contains(res.Body.String(), "Например басы добавить") {
 			t.Fatalf("local report must preserve all concrete wishes and suggestions without an API key: %d %s", res.Code, res.Body.String())
 		}
@@ -71,7 +71,7 @@ func TestQwenReportUsesLocalModelWithoutCloudCredentialsAndRemainsAvailableAfter
 	providerStatus = http.StatusOK
 	providerErrorBody = ""
 	if res := fixture.request(http.MethodGet, path, "", organizerCookie, ""); res.Code != http.StatusOK ||
-		!strings.Contains(res.Body.String(), "Студенту понравилась практика.") {
+		!strings.Contains(res.Body.String(), "Проверено отзывов: 1.") {
 		t.Fatalf("saved report unavailable after local model failure: %d %s", res.Code, res.Body.String())
 	}
 	if res := fixture.request(http.MethodGet, path, "", fixture.studentCookie, ""); res.Code != http.StatusForbidden {
