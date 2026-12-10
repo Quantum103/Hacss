@@ -35,7 +35,7 @@ type reviewExcerpt struct {
 
 const (
 	defaultQwenBaseURL = "http://qwen:11434/v1"
-	defaultQwenModel   = "qwen2.5:3b"
+	defaultQwenModel   = "qwen2.5:1.5b"
 	qwenRequestTimeout = 150 * time.Second
 )
 
