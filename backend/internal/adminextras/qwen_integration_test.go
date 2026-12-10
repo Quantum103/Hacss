@@ -59,7 +59,7 @@ func TestQwenReportUsesLocalModelWithoutCloudCredentialsAndRemainsAvailableAfter
 	providerErrorBody = `{"error":"model 'qwen2.5:1.5b' not found, try pulling it first"}`
 	if res := fixture.request(http.MethodPost, path, "", organizerCookie, organizerCSRF); res.Code != http.StatusServiceUnavailable ||
 		!strings.Contains(res.Body.String(), "qwen_model_not_found") ||
-		!strings.Contains(res.Body.String(), "загрузка") ||
+		!strings.Contains(res.Body.String(), "qwen-model-init") ||
 		strings.Contains(res.Body.String(), "try pulling it first") {
 		t.Fatalf("expected safe local-model-not-found error: %d %s", res.Code, res.Body.String())
 	}
