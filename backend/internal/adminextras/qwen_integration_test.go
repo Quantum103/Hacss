@@ -16,7 +16,7 @@ func TestQwenReportUsesLocalModelWithoutCloudCredentialsAndRemainsAvailableAfter
 	eventID := fixture.addEvent(t, "Completed event", "approved", time.Now().Add(-time.Hour))
 	registrationID := fixture.addRegistration(t, eventID, fixture.studentID, "active", true)
 	if _, err := fixture.pool.Exec(context.Background(),
-		"INSERT INTO event_reviews (registration_id,rating,advantages) VALUES ($1,5,'Отличная практика')", registrationID); err != nil {
+		"INSERT INTO event_reviews (registration_id,rating,advantages,disadvantages,wishes) VALUES ($1,5,'Отличная практика','Например басы добавить','Басы')", registrationID); err != nil {
 		t.Fatal(err)
 	}
 	providerStatus := http.StatusOK
@@ -54,8 +54,10 @@ func TestQwenReportUsesLocalModelWithoutCloudCredentialsAndRemainsAvailableAfter
 		{fixture.adminCookie, fixture.adminCSRF}, {organizerCookie, organizerCSRF},
 	} {
 		res := fixture.request(http.MethodPost, path, "", actor.cookie, actor.csrf)
-		if res.Code != http.StatusOK || !strings.Contains(res.Body.String(), "Студенту понравилась практика.") {
-			t.Fatalf("local report generation failed without an API key: %d %s", res.Code, res.Body.String())
+		if res.Code != http.StatusOK || !strings.Contains(res.Body.String(), "Студенту понравилась практика.") ||
+			!strings.Contains(res.Body.String(), "Пожелание участника: Басы") ||
+			!strings.Contains(res.Body.String(), "Предложение по улучшению: Например басы добавить") {
+			t.Fatalf("local report must preserve all concrete wishes and suggestions without an API key: %d %s", res.Code, res.Body.String())
 		}
 	}
 
