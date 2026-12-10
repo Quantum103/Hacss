@@ -1,0 +1,90 @@
+.tiles {
+  display: grid;
+  grid-template: repeat(7, minmax(0, 1fr)) / repeat(5, minmax(0, 1fr));
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.tiles[data-pixel-tiles='drum'],
+.tiles[data-pixel-tiles='scroll'] {
+  position: absolute;
+  z-index: 2;
+  inset: 0;
+}
+
+.tiles > span { opacity: 0; background: #0c0b15; }
+.tiles[data-pixel-tiles='empty'] {
+  width: clamp(31px, 4vw, 45px);
+  aspect-ratio: 5 / 7;
+  gap: 1px;
+}
+.tiles[data-pixel-tiles='workspace'] {
+  position: absolute;
+  inset: 8px 0 auto auto;
+  width: 23px;
+  aspect-ratio: 5 / 7;
+  gap: 1px;
+}
+.tiles[data-pixel-tiles='loading'],
+.tiles[data-pixel-tiles='notice'] {
+  position: absolute;
+  inset: 5px 8px auto auto;
+  width: 23px;
+  height: auto;
+  aspect-ratio: 5 / 7;
+  gap: 1px;
+  background: transparent;
+}
+.tiles[data-pixel-tiles='loading'] { inset: 14px 14px auto auto; width: 36px; }
+.tiles[data-pixel-tiles='route'] {
+  display: none;
+  position: fixed;
+  inset: 0;
+  z-index: 15;
+  margin-inline: auto;
+  max-width: var(--frame);
+}
+.tiles[data-pixel-tiles='scroll'] { border-radius: inherit; }
+.tiles[data-pixel-tiles='results'] { width: 15px; flex: none; aspect-ratio: 5 / 7; gap: 1px; }
+.tiles > span[data-lit] { background: var(--pixel-mark, var(--brand)); opacity: .48; }
+.tiles > span[data-lit]:nth-child(3n) { background: #8d78e4; }
+.tiles > span[data-lit]:nth-child(7n) { background: #78b9e8; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .tiles[data-pixel-tiles='route']:not([hidden]) { display: grid; }
+  :global([data-drum-stage] [data-visible='true']) .tiles[data-pixel-tiles='drum'] > span,
+  :global(dialog[open]) .tiles[data-pixel-tiles='drum'] > span,
+  .tiles[data-pixel-tiles='route'] > span {
+    animation: pixel-reveal var(--pixel-duration) var(--pixel-step) both;
+  }
+  .tiles[data-pixel-tiles='empty'] > span[data-lit],
+  .tiles[data-pixel-tiles='notice'] > span[data-lit],
+  .tiles[data-pixel-tiles='results'] > span[data-lit] {
+    animation: pixel-light var(--pixel-duration) var(--pixel-step) both;
+  }
+  .tiles[data-pixel-tiles='workspace'] > span[data-lit] {
+    animation: pixel-settle var(--pixel-duration) var(--pixel-step) both;
+  }
+  .tiles[data-pixel-tiles='route'] > span:nth-child(6n) { background: #221837; }
+  .tiles[data-pixel-tiles='route'] > span:nth-child(9n) { background: #29264b; }
+  :global([data-pixel-scroll-edge='top']) { --pixel-scroll-lift: -5%; --pixel-scroll-origin: bottom; }
+  :global([data-pixel-scroll-edge='bottom']) { --pixel-scroll-lift: 5%; --pixel-scroll-origin: top; }
+  :global([data-pixel-scroll-edge]) > .tiles[data-pixel-tiles='scroll'] > span {
+    animation: scroll-pixel-fade 340ms var(--ease-out) both;
+  }
+  :global([data-pixel-scroll-edge]) > .tiles[data-pixel-tiles='scroll'],
+  :global([data-pixel-scroll-art][data-pixel-scroll-edge]) > picture {
+    animation: scroll-pixel-lift 340ms var(--ease-out) both;
+    transform-origin: var(--pixel-scroll-origin);
+  }
+  .tiles[data-pixel-tiles='loading'] > span[data-lit],
+  :global([data-pixel-busy='true']) .tiles[data-pixel-tiles='results'] > span[data-lit] {
+    animation: pixel-light 780ms var(--pixel-step) infinite alternate;
+  }
+}
+
+@keyframes pixel-reveal { from { opacity: 1; } 45% { opacity: .85; } to { opacity: 0; } }
+@keyframes pixel-light { from { opacity: 0; } 45% { opacity: .68; } to { opacity: .48; } }
+@keyframes pixel-settle { from { opacity: .18; } 45% { opacity: .72; } to { opacity: .48; } }
+@keyframes scroll-pixel-fade { from { opacity: 0; } 20% { opacity: .68; } to { opacity: 0; } }
+@keyframes scroll-pixel-lift { from { transform: translateY(var(--pixel-scroll-lift)) scaleY(.94); } }

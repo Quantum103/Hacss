@@ -1,0 +1,250 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useState, type FormEvent } from 'react'
+import { Link, useSearchParams } from 'react-router-dom'
+import { boardPath } from '../../app/paths'
+import { invalidateActivity, privateKey, publicKey, sessionKey, useRegistrations, useSession } from '../../app/data'
+import { Button, CategoryBadge, ConfirmDialog, EmptyState, ErrorState, EventMeta, Field, Loading, Notice, PageHeading, fieldAria, usePageTitle } from '../../components/ui'
+import { PixelTiles } from '../../components/PixelTiles'
+import { formatDate } from '../../domain/dates'
+import { canConfirmAttendance, eventPhase, registrationMatchesView } from '../../domain/event-phase'
+import { DomainError, type RegistrationView, type User } from '../../domain/model'
+import { profileInput } from '../../domain/validation'
+import { api, fieldsOf, messageOf } from '../../lib/api'
+import { updateStudentProfile } from './student-profile-api'
+import { Poster } from '../events/Poster'
+import styles from './student.module.css'
+import { mockMode } from '../../lib/config'
+
+function RegistrationRow({ item, cancel, markAttendance, attendancePending }: { item: RegistrationView; cancel?: () => void; markAttendance?: () => void; attendancePending?: boolean }) {
+  const [showQR, setShowQR] = useState(false)
+  const [qrFailed, setQRFailed] = useState(false)
+  const certificate = useMutation({ mutationFn: () => api.downloadCertificate(item.eventId) })
+  const phase = eventPhase(item.event)
+  const registrationURL = `/api/v1/events/${encodeURIComponent(item.eventId)}/registrations/me`
+  const canShowQR = !mockMode && item.status === 'active'
+  const canDownloadCertificate = canShowQR && Boolean(item.qrAttendedAt) && phase === 'completed'
+  return <li className={styles.registration}>
+    <PixelTiles mode="scroll" />
+    <div className={styles.rowCopy}>
+      <div className="row">
+        <CategoryBadge category={item.event.category} />
+        <span className={`badge ${item.attendance ? 'badge--green' : ''}`}>
+          {item.status === 'cancelled' ? 'Отменена' : item.attendance ? 'Посещение подтверждено' : phase === 'completed' ? 'Без отметки' : 'Вы записаны'}
+        </span>
+      </div>
+      <h3><Link to={`/events/${item.eventId}`}>{item.event.title}</Link></h3>
+      <EventMeta date={item.event.startsAt} location={item.event.location} />
+      {item.attendance?.checkedAt && <p className="small muted">Отмечено {formatDate(item.attendance.checkedAt, 'fullDate')}</p>}
+    </div>
+    {(cancel || markAttendance || canShowQR) && <div className="stack-compact">
+      {canShowQR && <Button variant="secondary" onClick={() => { setQRFailed(false); setShowQR(true) }}>Показать QR-код</Button>}
+      {canDownloadCertificate && <Button disabled={certificate.isPending} onClick={() => certificate.mutate()}>
+        {certificate.isPending ? 'Получаем сертификат…' : 'Скачать сертификат'}
+      </Button>}
+      {certificate.isSuccess && <Notice tone="success">Загрузка сертификата началась.</Notice>}
+      {certificate.isError && <Notice tone="danger">{messageOf(certificate.error)}</Notice>}
+      {markAttendance && <Button variant="secondary" disabled={attendancePending} onClick={markAttendance}>Подтвердить посещение</Button>}
+      {cancel && <Button variant="secondary" onClick={cancel}>Отменить запись</Button>}
+    </div>}
+    {showQR && <ConfirmDialog title="QR-код посещения" onCancel={() => setShowQR(false)}
+      actions={(close) => <Button variant="secondary" onClick={close}>Закрыть</Button>}>
+      <p>{item.event.title}</p>
+      {qrFailed
+        ? <Notice tone="danger">Не удалось загрузить QR-код. Проверьте, что запись на мероприятие действует.</Notice>
+        : <img className={styles.attendanceQR} src={`${registrationURL}/qr.png`} width={320} height={320}
+          alt="Персональный QR-код для отметки посещения" onError={() => setQRFailed(true)} />}
+    </ConfirmDialog>}
+  </li>
+}
+
+export function StudentHome() {
+  usePageTitle('Кабинет студента', true)
+  const { data: user } = useSession()
+  const registrations = useRegistrations(user?.id)
+  const active = registrations.data?.filter((item) => item.status === 'active') ?? []
+  const upcoming = active.filter((item) => item.event.registrationOpen)
+  const next = upcoming[0]
+  return <>
+    <PageHeading title="Кабинет студента" subtitle={user?.fullName} />
+    {registrations.isPending ? <Loading /> : registrations.isError
+      ? <ErrorState error={registrations.error} retry={() => void registrations.refetch()} />
+      : <div className="stack">
+        <dl className={styles.studentStats}>
+          <div><dt>Предстоящие записи</dt><dd>{upcoming.length}</dd></div>
+          <div><dt>Подтверждённые посещения</dt><dd>{active.filter((item) => item.attendance).length}</dd></div>
+          <div><dt>Всего активных записей</dt><dd>{active.length}</dd></div>
+        </dl>
+        <section className="stack-compact" aria-labelledby="next-event">
+          <h2 id="next-event">Ближайшее событие</h2>
+          {next ? <article className={styles.nextEvent}>
+            <Poster cover={next.event.cover} sizes="(max-width: 580px) 90vw, 290px" />
+            <div className="stack-compact">
+              <CategoryBadge category={next.event.category} />
+              <h3>{next.event.title}</h3>
+              <EventMeta date={next.event.startsAt} location={next.event.location} />
+              <Link className="text-link" to={`/events/${next.eventId}`}>О событии</Link>
+            </div>
+          </article> : <EmptyState title="Предстоящих записей нет"
+            action={<Link className="button button--primary" to={boardPath}>Открыть афишу</Link>} />}
+        </section>
+        <div className="form-actions"><Link className="button button--secondary" to="/student/registrations">Мои записи и посещения</Link></div>
+      </div>}
+  </>
+}
+
+const tabs = [
+  { id: 'upcoming', label: 'Предстоящие' },
+  { id: 'current', label: 'Текущие' },
+  { id: 'past', label: 'История записей' },
+  { id: 'attendance', label: 'Посещения' },
+  { id: 'cancelled', label: 'Отменённые' },
+] as const
+
+export function StudentRegistrations() {
+  usePageTitle('Мои события', true)
+  const [params, setParams] = useSearchParams()
+  const view = tabs.find((tab) => tab.id === params.get('view'))?.id ?? 'upcoming'
+  const { data: user } = useSession()
+  const [chosen, setChosen] = useState<RegistrationView>()
+  const [notice, setNotice] = useState('')
+  const registrations = useRegistrations(user?.id)
+  const attendance = useQuery({
+    queryKey: [...privateKey, user?.id, 'attendance'],
+    queryFn: ({ signal }) => api.attendance(signal),
+    enabled: view === 'attendance' && Boolean(user),
+  })
+  const cancellation = useMutation({
+    mutationFn: ({ registrationId, eventId }: { registrationId: string; eventId: string }) => api.cancel(registrationId, eventId),
+    onSuccess: async () => {
+      setNotice('Запись отменена.')
+      await invalidateActivity()
+    },
+  })
+  const attendanceMark = useMutation({
+    mutationFn: (eventId: string) => api.markAttendance(eventId),
+    onSuccess: async () => {
+      setNotice('Посещение подтверждено.')
+      await invalidateActivity()
+    },
+  })
+  const result = view === 'attendance' ? attendance : registrations
+  const now = Date.now()
+  const items = (result.data ?? []).filter((item) => {
+    if (view === 'attendance') return Boolean(item.attendance)
+    return registrationMatchesView(item, view, now)
+  })
+  if (view !== 'upcoming') items.reverse()
+
+  return <>
+    <PageHeading title="Мои события" subtitle="Записи на мероприятия и подтверждённые посещения." />
+    <div className="stack">
+      <div className={styles.tabs} role="group" aria-label="Список моих событий">
+        {tabs.map((tab) => <Button key={tab.id} variant={view === tab.id ? 'primary' : 'secondary'}
+          aria-pressed={view === tab.id} onClick={() => setParams(tab.id === 'upcoming' ? {} : { view: tab.id }, { preventScrollReset: true })}>
+          {tab.label}
+        </Button>)}
+      </div>
+      {notice && <Notice tone="success">{notice}</Notice>}
+      {attendanceMark.isError && <Notice tone="danger">{messageOf(attendanceMark.error)}</Notice>}
+      {result.isError ? <ErrorState error={result.error} retry={() => void result.refetch()} />
+        : result.isPending ? <Loading />
+          : items.length ? <ul className={styles.registrationList}>
+            {items.map((item) => <RegistrationRow key={item.id} item={item}
+              cancel={view === 'upcoming' ? () => { cancellation.reset(); setNotice(''); setChosen(item) } : undefined}
+              markAttendance={view === 'past' && !mockMode && item.status === 'active' && !item.attendance && canConfirmAttendance(item.event, now) ? () => attendanceMark.mutate(item.eventId) : undefined}
+              attendancePending={attendanceMark.isPending} />)}
+          </ul> : <EmptyState title={view === 'attendance' ? 'Подтверждённых посещений нет' : 'В этом списке пока нет записей'}
+            action={<Link className="button button--secondary" to={boardPath}>К афише</Link>} />}
+    </div>
+    {chosen && <ConfirmDialog title="Отменить запись?" onCancel={() => setChosen(undefined)} busy={cancellation.isPending} closing={cancellation.isSuccess}
+      actions={(close) => <>
+        <Button variant="secondary" disabled={cancellation.isPending} onClick={close}>Оставить запись</Button>
+        <Button variant="danger" disabled={cancellation.isPending} onClick={() => cancellation.mutate({ registrationId: chosen.id, eventId: chosen.eventId })}>
+          {cancellation.isPending ? 'Отменяем…' : 'Отменить запись'}
+        </Button>
+      </>}>
+      <div className="stack-compact">
+        <p>{chosen.event.title}</p>
+        {cancellation.isError && <Notice tone="danger">{messageOf(cancellation.error)}</Notice>}
+      </div>
+    </ConfirmDialog>}
+  </>
+}
+
+function ProfileForm({ user }: { user: User }) {
+  const groups = useQuery({ queryKey: [...publicKey, 'groups'], queryFn: ({ signal }) => api.groups(signal) })
+  const group = groups.data?.find((item) => item.id === user.groupId)
+  const queryClient = useQueryClient()
+  const [editing, setEditing] = useState(false)
+  const [fullName, setFullName] = useState(user.fullName)
+  const [email, setEmail] = useState(user.email)
+  const [validationErrors, setValidationErrors] = useState<Record<string, string>>({})
+  const save = useMutation({
+    mutationFn: updateStudentProfile,
+    onSuccess: async (updatedUser) => {
+      queryClient.setQueryData(sessionKey, updatedUser)
+      setFullName(updatedUser.fullName)
+      setEmail(updatedUser.email)
+      setValidationErrors({})
+      setEditing(false)
+      await queryClient.invalidateQueries({ queryKey: privateKey })
+    },
+  })
+  const errors = { ...validationErrors, ...fieldsOf(save.error) }
+
+  function cancelEdit() {
+    setFullName(user.fullName)
+    setEmail(user.email)
+    setValidationErrors({})
+    save.reset()
+    setEditing(false)
+  }
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    try {
+      const validated = profileInput({ fullName, email })
+      setValidationErrors({})
+      save.mutate(validated)
+    } catch (error) {
+      setValidationErrors(error instanceof DomainError ? error.fieldErrors ?? {} : {})
+    }
+  }
+
+  return <section className={`card stack ${styles.profile}`} aria-label="Данные профиля">
+    {editing ? <form className="form" onSubmit={submit} noValidate aria-busy={save.isPending}>
+      <Field id="profile-full-name" label="ФИО" error={errors.fullName}>
+        <input id="profile-full-name" name="fullName" className="control" autoComplete="name"
+          maxLength={100} required value={fullName} onChange={(event) => setFullName(event.target.value)}
+          {...fieldAria('profile-full-name', errors.fullName)} />
+      </Field>
+      <Field id="profile-email" label="Электронная почта" error={errors.email}>
+        <input id="profile-email" name="email" type="email" className="control" autoComplete="email"
+          maxLength={150} required value={email} onChange={(event) => setEmail(event.target.value)}
+          {...fieldAria('profile-email', errors.email)} />
+      </Field>
+      {save.isError && <Notice tone="danger">{messageOf(save.error)}</Notice>}
+      <div className="form-actions">
+        <Button type="submit" disabled={save.isPending}>{save.isPending ? 'Сохраняем…' : 'Сохранить изменения'}</Button>
+        <Button type="button" variant="secondary" disabled={save.isPending} onClick={cancelEdit}>Отмена</Button>
+      </div>
+    </form> : <>
+      <dl className={styles.profileGroup}>
+        <div><dt>ФИО</dt><dd>{user.fullName}</dd></div>
+        <div><dt>Электронная почта</dt><dd>{user.email}</dd></div>
+        {group && <div><dt>Учебная группа</dt><dd>{group.name}</dd></div>}
+      </dl>
+      <div className="form-actions">
+        <Button variant="secondary" onClick={() => { save.reset(); setEditing(true) }}>Редактировать профиль</Button>
+      </div>
+    </>}
+  </section>
+}
+export function StudentProfile() {
+  usePageTitle('Профиль', true)
+  const { data: user } = useSession()
+  return <>
+    <PageHeading title="Профиль" subtitle={mockMode ? 'Данные вашего демонстрационного аккаунта.' : 'Данные учётной записи CAMPUS.'} />
+    {user ? <ProfileForm key={user.id} user={user} /> : <Loading />}
+  </>
+}

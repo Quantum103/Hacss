@@ -1,0 +1,140 @@
+:root {
+  --pixel-step: steps(3, jump-end);
+  --pixel-duration: 260ms;
+  --pixel-strip: repeating-linear-gradient(90deg, currentColor 0 3px, transparent 3px 5px);
+}
+.pixel-page { position: relative; }
+:where(:has(> [data-pixel-tiles='scroll'])) { position: relative; }
+
+.pixel-scroll {
+  position: fixed;
+  inset: 0 0 auto;
+  z-index: 20;
+  height: 3px;
+  color: var(--brand);
+  pointer-events: none;
+}
+.pixel-scroll > span {
+  display: block;
+  height: 100%;
+  background: var(--pixel-strip);
+  transform: scaleX(0);
+  transform-origin: left center;
+}
+
+:where(a[href]:not(.skip-link, .brand, [data-pixel-card-link]), button, summary, [data-pixel-card], label:has(> select), .field:has(> select)) {
+  position: relative;
+}
+:where(a[href]:not(.skip-link, .brand, [data-pixel-card-link]), button, summary, [data-pixel-card], label:has(> select), .field:has(> select))::after {
+  position: absolute;
+  inset: auto auto 3px 6px;
+  width: min(25px, 42%);
+  height: 3px;
+  content: '';
+  background: var(--pixel-strip);
+  pointer-events: none;
+  opacity: 0;
+  transform: scaleX(.24);
+  transform-origin: left center;
+}
+
+:where([data-pixel-card])::after {
+  inset: 5px 5px auto auto;
+  color: var(--brand);
+  z-index: 1;
+}
+
+:where(a[href]:not(.skip-link, .brand, [data-pixel-card-link]), button, summary):focus-visible::after,
+:where([data-pixel-card]):focus-within::after,
+:where(a[aria-current='page'], button[aria-pressed='true'], details[open] > summary)::after {
+  opacity: .8;
+  transform: scaleX(1);
+}
+
+.main-nav a[aria-current='page']::after {
+  width: auto;
+  background: var(--pixel-strip);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  :where(a[href]:not(.skip-link, .brand, [data-pixel-card-link]), button:not(:disabled), summary, [data-pixel-card]):hover::after {
+    opacity: .8;
+    transform: scaleX(1);
+  }
+}
+
+:where(a[href]:not(.skip-link, .brand, [data-pixel-card-link]), button:not(:disabled), summary, [data-pixel-card]):active::after {
+  opacity: 1;
+  transform: scaleX(.55);
+}
+
+:where(label:has(> select), .field:has(> select))::after { color: var(--brand); }
+:where(label:has(> select:focus-visible), .field:has(> select:focus-visible))::after {
+  opacity: .8;
+  transform: scaleX(1);
+}
+@supports selector(select:open) {
+  :where(label:has(> select:open), .field:has(> select:open))::after {
+    opacity: 1;
+    transform: scaleX(1);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :where(a[href]:not(.skip-link, .brand, [data-pixel-card-link]), button, summary, [data-pixel-card], label:has(> select), .field:has(> select))::after {
+    transition: opacity 130ms var(--pixel-step), transform 130ms var(--pixel-step);
+  }
+
+  [data-pixel-entry] { animation: pixel-entry 180ms var(--pixel-step) both; }
+  .notice { animation: pixel-entry 180ms var(--pixel-step) both; }
+  .loading > [aria-hidden='true']:not([data-pixel-tiles]) {
+    animation: pixel-skeleton 1040ms var(--pixel-step) infinite;
+  }
+  .loading > [aria-hidden='true']:nth-child(2) { animation-delay: 90ms; }
+  .loading > [aria-hidden='true']:nth-child(3) { animation-delay: 180ms; }
+
+  dialog[data-pixel-dialog] {
+    opacity: 0;
+    transform: translateY(6px);
+    transition: opacity 140ms var(--pixel-step), transform 140ms var(--pixel-step), display 140ms allow-discrete, overlay 140ms allow-discrete;
+  }
+  dialog[data-pixel-dialog][open] {
+    opacity: 1;
+    transform: none;
+    transition-duration: 180ms;
+  }
+  dialog[data-pixel-dialog]:not([open]),
+  dialog[data-pixel-dialog]:not([open])::backdrop { pointer-events: none; }
+  dialog[data-pixel-dialog]::backdrop {
+    opacity: 0;
+    transition: opacity 140ms var(--pixel-step), display 140ms allow-discrete, overlay 140ms allow-discrete;
+  }
+  dialog[data-pixel-dialog][open]::backdrop { opacity: 1; }
+
+  @starting-style {
+    dialog[data-pixel-dialog][open] { opacity: .7; transform: translateY(6px); }
+    dialog[data-pixel-dialog][open]::backdrop { opacity: 0; }
+  }
+
+  @supports selector(details::details-content) {
+    details::details-content {
+      opacity: 0;
+      transition: opacity 140ms var(--pixel-step), content-visibility 140ms allow-discrete;
+    }
+    details[open]::details-content { opacity: 1; }
+    details:not([open])::details-content { pointer-events: none; }
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pixel-scroll { display: none; }
+}
+
+@keyframes pixel-entry {
+  from { opacity: .84; transform: translateY(4px); }
+}
+
+@keyframes pixel-skeleton {
+  0%, 100% { opacity: .62; }
+  50% { opacity: 1; }
+}
