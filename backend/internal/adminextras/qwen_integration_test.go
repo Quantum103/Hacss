@@ -19,11 +19,18 @@ func TestQwenReportUsesEventReviewsAndRemainsAvailableAfterProviderFailure(t *te
 		"INSERT INTO event_reviews (registration_id,rating,advantages) VALUES ($1,5,'Отличная практика')", registrationID); err != nil {
 		t.Fatal(err)
 	}
+	providerStatus := http.StatusOK
+	providerErrorBody := ""
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		if r.URL.Path != "/chat/completions" || r.Header.Get("Authorization") != "Bearer integration-test" ||
 			!strings.Contains(string(body), "Отличная практика") || strings.Contains(string(body), fixture.studentID) {
 			t.Errorf("unexpected outgoing review request")
+		}
+		if providerStatus != http.StatusOK {
+			w.WriteHeader(providerStatus)
+			_, _ = io.Write([]byte(providerErrorBody))
+			return
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"choices": []any{map[string]any{"message": map[string]string{
@@ -45,9 +52,23 @@ func TestQwenReportUsesEventReviewsAndRemainsAvailableAfterProviderFailure(t *te
 		}
 	}
 	t.Setenv("DASHSCOPE_API_KEY", "")
-	if res := fixture.request(http.MethodPost, path, "", organizerCookie, organizerCSRF); res.Code != http.StatusServiceUnavailable {
-		t.Fatalf("expected provider fallback: %d %s", res.Code, res.Body.String())
+	if res := fixture.request(http.MethodPost, path, "", organizerCookie, organizerCSRF); res.Code != http.StatusServiceUnavailable ||
+		!strings.Contains(res.Body.String(), "qwen_not_configured") ||
+		!strings.Contains(res.Body.String(), "DASHSCOPE_API_KEY") {
+		t.Fatalf("expected actionable missing-key error: %d %s", res.Code, res.Body.String())
 	}
+
+	t.Setenv("DASHSCOPE_API_KEY", "integration-test")
+	providerStatus = http.StatusUnauthorized
+	providerErrorBody = `{"error":{"code":"invalid_api_key","type":"authentication_error","message":"Incorrect API key provided."}}`
+	if res := fixture.request(http.MethodPost, path, "", organizerCookie, organizerCSRF); res.Code != http.StatusServiceUnavailable ||
+		!strings.Contains(res.Body.String(), "qwen_auth_failed") ||
+		!strings.Contains(res.Body.String(), "одному региону") ||
+		strings.Contains(res.Body.String(), "Incorrect API key provided") {
+		t.Fatalf("expected safe region-specific authentication error: %d %s", res.Code, res.Body.String())
+	}
+	providerStatus = http.StatusOK
+	providerErrorBody = ""
 	if res := fixture.request(http.MethodGet, path, "", organizerCookie, ""); res.Code != http.StatusOK ||
 		!strings.Contains(res.Body.String(), "Студенту понравилась практика.") {
 		t.Fatalf("saved report unavailable: %d %s", res.Code, res.Body.String())

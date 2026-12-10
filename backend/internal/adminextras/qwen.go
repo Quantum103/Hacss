@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"os"
 	"strings"
@@ -82,7 +83,13 @@ func (h *Handler) qwenReviews(w http.ResponseWriter, r *http.Request) {
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(28 * time.Second))
 	report, err := analyzeWithQwen(ctx, excerpts)
 	if err != nil {
-		events.WriteError(w, r, events.NewAPIError(http.StatusServiceUnavailable, "qwen_unavailable", "Qwen сейчас недоступен. Сохранённый отчёт можно открыть, а запрос повторить позже.", nil))
+		slog.Error("Qwen review report generation failed",
+			"event_id", id,
+			"model", qwenModel(),
+			"error", err,
+		)
+		code, message := qwenPublicError(err)
+		events.WriteError(w, r, events.NewAPIError(http.StatusServiceUnavailable, code, message, nil))
 		return
 	}
 	_, err = h.pool.Exec(ctx, `INSERT INTO event_review_reports (event_id, report)
@@ -95,20 +102,87 @@ func (h *Handler) qwenReviews(w http.ResponseWriter, r *http.Request) {
 	writeData(w, http.StatusOK, report)
 }
 
+
+var errQwenAPIKeyMissing = errors.New("DASHSCOPE_API_KEY is not configured in the backend environment")
+
+type qwenProviderError struct {
+	StatusCode int
+	Code       string
+	Type       string
+	Message    string
+}
+
+func (e *qwenProviderError) Error() string {
+	return fmt.Sprintf("DashScope returned HTTP %d (code=%q type=%q message=%q)",
+		e.StatusCode, e.Code, e.Type, e.Message)
+}
+
+func newQwenProviderError(response *http.Response) error {
+	body, _ := io.ReadAll(io.LimitReader(response.Body, 8<<10))
+	var payload struct {
+		Error struct {
+			Code    string `json:"code"`
+			Type    string `json:"type"`
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	_ = json.Unmarshal(body, &payload)
+	message := strings.TrimSpace(payload.Error.Message)
+	if message == "" {
+		message = strings.TrimSpace(string(body))
+	}
+	if len(message) > 512 {
+		message = message[:512]
+	}
+	return &qwenProviderError{
+		StatusCode: response.StatusCode,
+		Code:       strings.TrimSpace(payload.Error.Code),
+		Type:       strings.TrimSpace(payload.Error.Type),
+		Message:    message,
+	}
+}
+
+func qwenPublicError(err error) (string, string) {
+	if errors.Is(err, errQwenAPIKeyMissing) {
+		return "qwen_not_configured", "Qwen не настроен: в backend-контейнер не передан DASHSCOPE_API_KEY. Добавьте API-ключ в .env и пересоздайте backend."
+	}
+	var providerErr *qwenProviderError
+	if errors.As(err, &providerErr) {
+		switch providerErr.StatusCode {
+		case http.StatusUnauthorized:
+			return "qwen_auth_failed", "DashScope отклонил API-ключ. Проверьте, что DASHSCOPE_API_KEY и QWEN_BASE_URL относятся к одному региону."
+		case http.StatusForbidden:
+			return "qwen_access_denied", "DashScope запретил запрос. Проверьте доступ к Model Studio и выбранной модели."
+		case http.StatusNotFound:
+			return "qwen_endpoint_not_found", "DashScope не нашёл endpoint или модель. Проверьте QWEN_BASE_URL и QWEN_MODEL."
+		case http.StatusTooManyRequests:
+			return "qwen_rate_limited", "DashScope ограничил запрос: проверьте лимиты и остаток квоты API."
+		case http.StatusBadRequest:
+			return "qwen_invalid_request", "DashScope отклонил параметры запроса. Подробная причина записана в лог backend."
+		}
+	}
+	return "qwen_unavailable", "Qwen сейчас недоступен. Подробная причина записана в лог backend; проверьте его и повторите запрос."
+}
+
+func qwenModel() string {
+	model := strings.TrimSpace(os.Getenv("QWEN_MODEL"))
+	if model == "" {
+		return "qwen-plus"
+	}
+	return model
+}
+
 func analyzeWithQwen(ctx context.Context, reviews []reviewExcerpt) (reviewReport, error) {
 	var report reviewReport
 	key := strings.TrimSpace(os.Getenv("DASHSCOPE_API_KEY"))
 	if key == "" {
-		return report, errors.New("Qwen API key is missing")
+		return report, errQwenAPIKeyMissing
 	}
 	base := strings.TrimRight(os.Getenv("QWEN_BASE_URL"), "/")
 	if base == "" {
 		base = "https://dashscope-intl.aliyuncs.com/compatible-mode/v1"
 	}
-	model := os.Getenv("QWEN_MODEL")
-	if model == "" {
-		model = "qwen-plus"
-	}
+	model := qwenModel()
 	excerpts, err := json.Marshal(reviews)
 	if err != nil {
 		return report, err
@@ -140,7 +214,7 @@ func analyzeWithQwen(ctx context.Context, reviews []reviewExcerpt) (reviewReport
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
-		return report, fmt.Errorf("Qwen returned HTTP %d", response.StatusCode)
+		return report, newQwenProviderError(response)
 	}
 	var result struct {
 		Choices []struct {
@@ -152,10 +226,15 @@ func analyzeWithQwen(ctx context.Context, reviews []reviewExcerpt) (reviewReport
 	if err := json.NewDecoder(io.LimitReader(response.Body, 1<<20)).Decode(&result); err != nil {
 		return report, err
 	}
-	if len(result.Choices) == 0 || json.Unmarshal([]byte(result.Choices[0].Message.Content), &report) != nil ||
-		strings.TrimSpace(report.Summary) == "" || strings.TrimSpace(report.Sentiment) == "" ||
+	if len(result.Choices) == 0 {
+		return report, errors.New("Qwen returned no completion choices")
+	}
+	if err := json.Unmarshal([]byte(result.Choices[0].Message.Content), &report); err != nil {
+		return report, fmt.Errorf("decode Qwen report JSON: %w", err)
+	}
+	if strings.TrimSpace(report.Summary) == "" || strings.TrimSpace(report.Sentiment) == "" ||
 		report.Themes == nil || report.Issues == nil {
-		return report, errors.New("Qwen returned an invalid review report")
+		return report, errors.New("Qwen returned a report with missing required fields")
 	}
 	return report, nil
 }
