@@ -152,7 +152,6 @@ func corsMiddleware(origins []string, trustedProxies []*net.IPNet) func(http.Han
 	}
 }
 
-
 func isSameOriginRequest(r *http.Request, origin string, trustedProxies []*net.IPNet) bool {
 	originURL, err := url.Parse(origin)
 	if err != nil || originURL.Host == "" ||
