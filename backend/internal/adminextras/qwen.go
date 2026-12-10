@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"regexp"
@@ -131,8 +132,9 @@ func appendUniqueFeedback(target *[]string, value string) {
 }
 
 func reviewBatches(reviews []reviewExcerpt) [][]reviewExcerpt {
-	const maxReviews = 20
-	const maxCharacters = 12000
+	// Keep each prompt comfortably below the local model's 8K context window.
+	const maxReviews = 8
+	const maxCharacters = 6000
 	batches := make([][]reviewExcerpt, 0, (len(reviews)+maxReviews-1)/maxReviews)
 	batch := make([]reviewExcerpt, 0, maxReviews)
 	characters := 0
@@ -201,7 +203,7 @@ func analyzeAllReviewsWithQwen(ctx context.Context, reviews []reviewExcerpt) (re
 const (
 	defaultQwenBaseURL = "http://qwen:11434/v1"
 	defaultQwenModel   = "qwen2.5:1.5b"
-	qwenRequestTimeout = 150 * time.Second
+	qwenRequestTimeout = 5 * time.Minute
 )
 
 func (h *Handler) qwenReviews(w http.ResponseWriter, r *http.Request) {
@@ -403,6 +405,13 @@ func newQwenHTTPError(response *http.Response) error {
 }
 
 func qwenPublicError(err error) (string, string) {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "qwen_timeout", "Локальная Qwen не успела ответить за 5 минут. Попробуйте ещё раз или проверьте нагрузку контейнера qwen."
+	}
+	var networkErr net.Error
+	if errors.As(err, &networkErr) && networkErr.Timeout() {
+		return "qwen_timeout", "Локальная Qwen не успела ответить за 5 минут. Попробуйте ещё раз или проверьте нагрузку контейнера qwen."
+	}
 	var localErr *qwenHTTPError
 	if errors.As(err, &localErr) {
 		switch localErr.StatusCode {
@@ -416,6 +425,10 @@ func qwenPublicError(err error) (string, string) {
 			return "qwen_invalid_request", "Локальная Qwen отклонила формат запроса. Подробная причина записана в лог backend."
 		case http.StatusServiceUnavailable:
 			return "qwen_starting", "Локальная Qwen ещё запускается или загружает модель. Повторите запрос немного позже."
+		default:
+			if localErr.StatusCode >= 500 {
+				return "qwen_server_error", "Контейнер Ollama ответил внутренней ошибкой. Проверьте docker compose logs --tail=100 qwen backend."
+			}
 		}
 	}
 	return "qwen_unavailable", "Локальная Qwen сейчас недоступна. Проверьте docker compose logs qwen qwen-model-init и повторите запрос."
@@ -460,7 +473,7 @@ func analyzeWithQwen(ctx context.Context, reviews []reviewExcerpt) (reviewReport
 		},
 		"response_format": map[string]string{"type": "json_object"},
 		"temperature":     0.1,
-		"max_tokens":      850,
+		"max_tokens":      500,
 		"stream":          false,
 	})
 	if err != nil {
