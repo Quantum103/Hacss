@@ -35,9 +35,9 @@ type reviewExcerpt struct {
 }
 
 var (
-	reviewEmailPattern = regexp.MustCompile(`(?i)[a-z0-9._%+\\-]+@[a-z0-9.\\-]+\\.[a-z]{2,}`)
-	reviewPhonePattern = regexp.MustCompile(`(?i)(?:\\+?\\d[\\d\\s().-]{7,}\\d)`)
-	reviewURLPattern   = regexp.MustCompile(`(?i)https?://\\S+`)
+	reviewEmailPattern = regexp.MustCompile(`(?i)[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}`)
+	reviewPhonePattern = regexp.MustCompile(`(?i)(?:\+?\d[\d\s().-]{7,}\d)`)
+	reviewURLPattern   = regexp.MustCompile(`(?i)https?://\S+`)
 )
 
 func safeReviewFeedback(value string) string {
