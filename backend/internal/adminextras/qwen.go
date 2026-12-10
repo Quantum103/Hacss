@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"regexp"
 	"strings"
 	"time"
 
@@ -31,6 +32,58 @@ type reviewExcerpt struct {
 	Advantages    string `json:"advantages"`
 	Disadvantages string `json:"disadvantages"`
 	Wishes        string `json:"wishes"`
+}
+
+var (
+	reviewEmailPattern = regexp.MustCompile(`(?i)[a-z0-9._%+\\-]+@[a-z0-9.\\-]+\\.[a-z]{2,}`)
+	reviewPhonePattern = regexp.MustCompile(`(?i)(?:\\+?\\d[\\d\\s().-]{7,}\\d)`)
+	reviewURLPattern   = regexp.MustCompile(`(?i)https?://\\S+`)
+)
+
+func safeReviewFeedback(value string) string {
+	value = strings.TrimSpace(value)
+	value = reviewEmailPattern.ReplaceAllString(value, "[email скрыт]")
+	value = reviewPhonePattern.ReplaceAllString(value, "[телефон скрыт]")
+	value = reviewURLPattern.ReplaceAllString(value, "[ссылка скрыта]")
+	runes := []rune(value)
+	if len(runes) > 240 {
+		value = string(runes[:237]) + "..."
+	}
+	return strings.TrimSpace(value)
+}
+
+func ensureReviewFeedback(report *reviewReport, reviews []reviewExcerpt) {
+	added := false
+	for _, review := range reviews {
+		if value := safeReviewFeedback(review.Wishes); value != "" {
+			appendUniqueFeedback(&report.Themes, "Пожелание участника: "+value)
+			added = true
+		}
+		if value := safeReviewFeedback(review.Disadvantages); value != "" {
+			appendUniqueFeedback(&report.Issues, "Предложение по улучшению: "+value)
+			added = true
+		}
+	}
+	if added {
+		report.Summary = strings.TrimSpace(report.Summary)
+		lowerSummary := strings.ToLower(report.Summary)
+		if strings.Contains(lowerSummary, "без дополнительных данных") ||
+			strings.Contains(lowerSummary, "дополнительных пожеланий нет") {
+			report.Summary = "В отзывах есть конкретные предложения и пожелания; они перечислены отдельно в отчёте."
+		} else if !strings.Contains(lowerSummary, "предложен") && !strings.Contains(lowerSummary, "пожелан") {
+			report.Summary += " Конкретные предложения и пожелания вынесены отдельно."
+		}
+	}
+}
+
+func appendUniqueFeedback(target *[]string, value string) {
+	lowerValue := strings.ToLower(value)
+	for _, existing := range *target {
+		if strings.Contains(strings.ToLower(existing), lowerValue) {
+			return
+		}
+	}
+	*target = append(*target, value)
 }
 
 const (
@@ -244,5 +297,7 @@ func analyzeWithQwen(ctx context.Context, reviews []reviewExcerpt) (reviewReport
 		report.Themes == nil || report.Issues == nil {
 		return report, errors.New("Qwen returned a report with missing required fields")
 	}
+	// Do not let a small local model silently discard concrete user feedback.
+	ensureReviewFeedback(&report, reviews)
 	return report, nil
 }
