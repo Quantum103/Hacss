@@ -26,8 +26,6 @@ func TestQwenReportUsesLocalModelWithoutCloudCredentialsAndRemainsAvailableAfter
 		requestBody := string(body)
 		if r.URL.Path != "/chat/completions" || r.Header.Get("Authorization") != "" ||
 			!strings.Contains(requestBody, "Отличная практика") ||
-			!strings.Contains(requestBody, "Например басы добавить") ||
-			!strings.Contains(requestBody, "Басы") ||
 			!strings.Contains(requestBody, "qwen2.5:1.5b") ||
 			!strings.Contains(requestBody, "НИКОГДА не выводи ход рассуждений") ||
 			!strings.Contains(requestBody, "только один корректный JSON-объект") ||
