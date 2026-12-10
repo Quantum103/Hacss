@@ -17,6 +17,7 @@ import (
 	"github.com/Quantum103/Hacss/backend/internal/requestsecurity"
 	"github.com/Quantum103/Hacss/backend/internal/studentactivity"
 	"github.com/Quantum103/Hacss/backend/internal/studentdetails"
+	"github.com/Quantum103/Hacss/backend/internal/vkbot"
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 )
@@ -36,6 +37,7 @@ type RouterOptions struct {
 	AdminExtrasHandler     *adminextras.Handler
 	StudentDetailsHandler  *studentdetails.Handler
 	StudentActivityHandler *studentactivity.Handler
+	VKHandler              *vkbot.Bot
 }
 
 func NewRouter(logger *slog.Logger, db pinger, readinessTimeout time.Duration, options ...RouterOptions) http.Handler {
@@ -87,6 +89,9 @@ func NewRouter(logger *slog.Logger, db pinger, readinessTimeout time.Duration, o
 	}
 	if cfg.StudentActivityHandler != nil {
 		cfg.StudentActivityHandler.MountRoutes(api, cfg.AuthHandler)
+	}
+	if cfg.VKHandler != nil {
+		cfg.VKHandler.MountRoutes(api, cfg.AuthHandler)
 	}
 	r.Mount(APIPrefix, api)
 	r.NotFound(func(w http.ResponseWriter, r *http.Request) {
