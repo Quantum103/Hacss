@@ -119,6 +119,12 @@ func run() error {
 		return fmt.Errorf("initialize registrations handler: %w", err)
 	}
 
+	var vkBot *vkbot.Bot
+	if cfg.VK.Token != "" {
+		vkBot = vkbot.New(cfg.VK, eventService, logger, pool.Raw())
+		registrationHandler.SetQRNotifier(vkBot)
+	}
+
 	administrationRepository, err := administration.NewPostgresRepository(pool.Raw())
 	if err != nil {
 		return fmt.Errorf("initialize administration repository: %w", err)
@@ -171,6 +177,7 @@ func run() error {
 			AdminExtrasHandler:     adminExtrasHandler,
 			StudentDetailsHandler:  studentDetailsHandler,
 			StudentActivityHandler: studentActivityHandler,
+			VKHandler:              vkBot,
 		}),
 		ReadHeaderTimeout: cfg.HTTP.ReadTimeout,
 		ReadTimeout:       cfg.HTTP.ReadTimeout,
@@ -179,10 +186,10 @@ func run() error {
 	}
 
 	serverErrors := make(chan error, 1)
-	if cfg.VK.Token != "" {
+	if vkBot != nil {
 		botCtx, cancelBot := context.WithCancel(ctx)
 		defer cancelBot()
-		go vkbot.New(cfg.VK, eventService, logger).Run(botCtx)
+		go vkBot.Run(botCtx)
 	}
 	go func() {
 		logger.Info("HTTP server started", "address", address, "environment", cfg.Environment)
