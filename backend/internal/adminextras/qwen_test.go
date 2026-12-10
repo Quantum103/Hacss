@@ -32,7 +32,6 @@ func TestReviewBatchesRespectLimitsAndKeepEveryReview(t *testing.T) {
 	}
 }
 
-
 func TestAnalyzeWithQwenRecoversWhenModelOmitsReportFields(t *testing.T) {
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/chat/completions" {
