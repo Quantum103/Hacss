@@ -331,7 +331,7 @@ func (b *Bot) sendExistingRegistrationQRCodes(ctx context.Context, studentID str
 	rows, err := b.pool.Query(ctx, `SELECT e.title,e.starts_at,r.qr_token
 		FROM registrations r JOIN events e ON e.id=r.event_id
 		WHERE r.student_id=$1 AND r.status='active'
-		ORDER BY e.starts_at,r.id LIMIT 50`, studentID)
+		ORDER BY e.starts_at,r.id`, studentID)
 	if err != nil {
 		b.logger.Error("Could not load active registrations for VK QR delivery", "error", err)
 		return 0, 1

@@ -5,7 +5,7 @@ import { boardPath } from '../../app/paths'
 import { invalidateActivity, privateKey, publicKey, sessionKey, useRegistrations, useSession } from '../../app/data'
 import { Button, CategoryBadge, ConfirmDialog, EmptyState, ErrorState, EventMeta, Field, Loading, Notice, PageHeading, fieldAria, usePageTitle } from '../../components/ui'
 import { PixelTiles } from '../../components/PixelTiles'
-import { formatDate } from '../../domain/dates'
+import { formatDate, formatTime } from '../../domain/dates'
 import { canConfirmAttendance, eventPhase, registrationMatchesView } from '../../domain/event-phase'
 import { DomainError, type RegistrationView, type User } from '../../domain/model'
 import { profileInput } from '../../domain/validation'
@@ -309,7 +309,7 @@ function VKAccountSection({ userId }: { userId: string }) {
       </Button>
     </form>
     {verification && <div className="stack-compact" aria-live="polite">
-      <Notice tone="success">Профиль найден. Проверочное слово действует до {formatDate(verification.expiresAt, 'dateTime')}.</Notice>
+      <Notice tone="success">Профиль найден. Проверочное слово действует до {formatDate(verification.expiresAt, 'fullDate')} в {formatTime(verification.expiresAt)}.</Notice>
       <div className="card stack-compact">
         <span className="small muted">Отправьте боту это слово отдельным сообщением</span>
         <strong className="title-large" style={{ overflowWrap: 'anywhere' }}>{verification.verificationWord}</strong>

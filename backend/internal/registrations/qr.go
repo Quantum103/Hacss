@@ -9,7 +9,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
-	"log/slog"
 	"os"
 	"strings"
 	"time"
@@ -83,7 +82,11 @@ func attendanceQRURL(r *http.Request, token string) (string, error) {
 	if r.TLS != nil {
 		origin.Scheme = "https"
 	}
-	if override := strings.TrimSpace(os.Getenv("PUBLIC_BASE_URL")); override != "" {
+	override := strings.TrimSpace(os.Getenv("PUBLIC_BASE_URL"))
+	if override == "" {
+		override = strings.TrimSpace(os.Getenv("CAMPUS_PUBLIC_URL"))
+	}
+	if override != "" {
 		parsed, err := url.Parse(override)
 		if err != nil || (parsed.Scheme != "https" && parsed.Scheme != "http") || parsed.Hostname() == "" ||
 			parsed.User != nil || (parsed.Path != "" && parsed.Path != "/") || parsed.RawQuery != "" || parsed.Fragment != "" {
