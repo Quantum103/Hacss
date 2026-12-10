@@ -23,11 +23,15 @@ func TestQwenReportUsesLocalModelWithoutCloudCredentialsAndRemainsAvailableAfter
 	providerErrorBody := ""
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
+		requestBody := string(body)
 		if r.URL.Path != "/chat/completions" || r.Header.Get("Authorization") != "" ||
-			!strings.Contains(string(body), "Отличная практика") ||
-			!strings.Contains(string(body), "qwen2.5:1.5b") ||
-			strings.Contains(string(body), fixture.studentID) {
-			t.Errorf("unexpected local Qwen request")
+			!strings.Contains(requestBody, "Отличная практика") ||
+			!strings.Contains(requestBody, "qwen2.5:1.5b") ||
+			!strings.Contains(requestBody, "НИКОГДА не выводи ход рассуждений") ||
+			!strings.Contains(requestBody, "только один корректный JSON-объект") ||
+			!strings.Contains(requestBody, "json_object") ||
+			strings.Contains(requestBody, fixture.studentID) {
+			t.Errorf("unexpected local Qwen request or missing no-reasoning JSON instructions")
 		}
 		if providerStatus != http.StatusOK {
 			w.WriteHeader(providerStatus)
