@@ -85,7 +85,7 @@ services:
     image: ollama/ollama:0.40.21
     environment:
       OLLAMA_HOST: http://qwen:11434
-    command: ["pull", "${QWEN_MODEL:-qwen2.5:1.5b}"]
+    command: ["pull", "${LOCAL_QWEN_MODEL:-qwen2.5:1.5b}"]
     depends_on:
       qwen:
         condition: service_healthy
