@@ -25,7 +25,7 @@ func TestQwenReportUsesLocalModelWithoutCloudCredentialsAndRemainsAvailableAfter
 		body, _ := io.ReadAll(r.Body)
 		if r.URL.Path != "/chat/completions" || r.Header.Get("Authorization") != "" ||
 			!strings.Contains(string(body), "Отличная практика") ||
-			!strings.Contains(string(body), "qwen2.5:3b") ||
+			!strings.Contains(string(body), "qwen2.5:1.5b") ||
 			strings.Contains(string(body), fixture.studentID) {
 			t.Errorf("unexpected local Qwen request")
 		}
@@ -43,7 +43,7 @@ func TestQwenReportUsesLocalModelWithoutCloudCredentialsAndRemainsAvailableAfter
 	defer provider.Close()
 	t.Setenv("DASHSCOPE_API_KEY", "")
 	t.Setenv("QWEN_BASE_URL", provider.URL)
-	t.Setenv("QWEN_MODEL", "qwen2.5:3b")
+	t.Setenv("QWEN_MODEL", "qwen2.5:1.5b")
 	path := "/events/" + eventID + "/review-report"
 	organizerCookie, organizerCSRF := extrasCreateSession(t, fixture.pool, fixture.organizerID)
 	for _, actor := range []struct{ cookie, csrf string }{
@@ -56,7 +56,7 @@ func TestQwenReportUsesLocalModelWithoutCloudCredentialsAndRemainsAvailableAfter
 	}
 
 	providerStatus = http.StatusNotFound
-	providerErrorBody = `{"error":"model 'qwen2.5:3b' not found, try pulling it first"}`
+	providerErrorBody = `{"error":"model 'qwen2.5:1.5b' not found, try pulling it first"}`
 	if res := fixture.request(http.MethodPost, path, "", organizerCookie, organizerCSRF); res.Code != http.StatusServiceUnavailable ||
 		!strings.Contains(res.Body.String(), "qwen_model_not_found") ||
 		!strings.Contains(res.Body.String(), "загрузка") ||
