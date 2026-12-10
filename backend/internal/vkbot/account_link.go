@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"math/big"
@@ -12,7 +11,6 @@ import (
 	"net/url"
 	"os"
 	"regexp"
-	"strconv"
 	"strings"
 	"time"
 
@@ -249,13 +247,16 @@ func newVKVerificationWord() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("%s%s-%s", vkCodePrefix, vkLinkWords[wordIndex.Int64()], fmt.Sprintf("%010s", number.String())), nil
+	return fmt.Sprintf("%s%s-%010d", vkCodePrefix, vkLinkWords[wordIndex.Int64()], number.Int64()), nil
 }
 
 func (b *Bot) confirmVKAccountMessage(ctx context.Context, message incomingMessage) (string, bool) {
 	code := strings.ToUpper(strings.TrimSpace(message.Text))
 	if !strings.HasPrefix(code, vkCodePrefix) {
 		return "", false
+	}
+	if b.pool == nil {
+		return "Привязка ВКонтакте временно недоступна.", true
 	}
 	digest := sha256.Sum256([]byte(code))
 	tx, err := b.pool.Begin(ctx)
@@ -411,5 +412,3 @@ func (b *Bot) SendRegistrationQR(ctx context.Context, studentID, eventID string,
 	return b.transport.sendPhoto(ctx, peerID, caption, png, "registration:"+studentID+":"+eventID)
 }
 
-var _ = hex.EncodeToString
-var _ = strconv.FormatInt
